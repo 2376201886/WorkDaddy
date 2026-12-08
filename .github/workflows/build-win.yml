@@ -35,8 +35,10 @@ jobs:
       - name: 校验 CRLF（cmd 必须 CRLF，否则 cmd.exe 解析括号块会失败）
         shell: bash
         run: |
+          # Git Bash 的 grep 读文件时会做换行翻译，$'\r' 永远匹配不到；
+          # 先把字节转成十六进制文本，再查找 0d 字节。
           for f in scripts/*.cmd; do
-            if ! grep -q $'\r' "$f"; then
+            if ! od -An -v -tx1 "$f" | grep -qw '0d'; then
               echo "::error::$f 不是 CRLF，无法在 Windows 使用，请转换"
               exit 1
             fi
