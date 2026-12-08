@@ -1,0 +1,304 @@
+name: "Build"
+
+# 每次推送到 main / dev、每个 PR、每个版本标签，都会在 macOS / Windows / Linux
+# 上真实打包并校验产物；发布流程通过 release.yml 复用本工作流（workflow_call）。
+on:
+  push:
+    branches:
+      - main
+      - dev
+    tags:
+      - "v*"
+      - "[0-9]*"
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "版本号（留空则读取 scripts/daemon.js 的 DAEMON_VERSION）"
+        required: false
+        default: ""
+  workflow_call:
+    inputs:
+      version:
+        description: "覆盖构建版本号"
+        required: false
+        type: string
+        default: ""
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'release' }}
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  verify:
+    name: "Verify sources"
+    runs-on: ubuntu-latest
+    steps:
+      - name: "Checkout code"
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      - name: "Set up Node.js"
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+
+      - name: "Resolve version"
+        id: version
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          source_version="$(grep -o "DAEMON_VERSION = '[^']*'" scripts/daemon.js | head -1 | cut -d"'" -f2)"
+          version="${INPUT_VERSION:-$source_version}"
+          if [ "${INPUT_VERSION:-}" != "" ] && [ "$INPUT_VERSION" != "$source_version" ]; then
+            echo "::error::输入的版本号 $INPUT_VERSION 与 scripts/daemon.js 的 $source_version 不一致"
+            exit 1
+          fi
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            tag_version="${{ github.ref_name }}"
+            tag_version="${tag_version#v}"
+            if [ "$tag_version" != "$source_version" ]; then
+              echo "::error::标签 ${{ github.ref_name }} 与 daemon 版本 $source_version 不一致"
+              exit 1
+            fi
+          fi
+          echo "value=$version" >> "$GITHUB_OUTPUT"
+          echo "构建版本: $version"
+
+      - name: "Check JavaScript syntax"
+        run: |
+          for f in scripts/*.js; do node --check "$f"; done
+
+      - name: "Run tests"
+        run: node --test test/*.test.js
+
+      - name: "Check for uncommitted changes"
+        run: git diff --exit-code
+
+  build:
+    name: "Build (${{ matrix.name }})"
+    needs: verify
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS
+            os: macos-latest
+            artifact: macos
+          - name: Linux
+            os: ubuntu-latest
+            artifact: linux
+          - name: Windows
+            os: windows-latest
+            artifact: windows
+    env:
+      WORKDADDY_BUILD_VERSION: ${{ inputs.version }}
+      WORKDADDY_REPO: ${{ github.repository }}
+    steps:
+      - name: "Checkout code"
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      - name: "Resolve artifact suffix"
+        id: ref
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            suffix="pr-${{ github.event.pull_request.number }}"
+          else
+            suffix="${{ github.ref_name }}"
+          fi
+          suffix="$(printf '%s' "$suffix" | tr -c 'A-Za-z0-9._-' '-')"
+          echo "suffix=$suffix" >> "$GITHUB_OUTPUT"
+          echo "产物前缀: wd-$suffix-${{ matrix.artifact }}"
+
+      # ---------------- 通用校验 ----------------
+      - name: "Validate builtin assets"
+        run: |
+          set -euo pipefail
+          src="scripts/builtin"
+          if [ ! -f "$src/nebula/theme.json" ] || [ ! -d "$src/wallpapers" ]; then
+            echo "::error::缺少内置资产 $src（需要 nebula/theme.json 和 wallpapers/）"
+            exit 1
+          fi
+          count="$(find "$src/wallpapers" -maxdepth 1 -type f -iname '*.webp' | wc -l | tr -d ' ')"
+          if [ "$count" -lt 1 ]; then
+            echo "::error::内置资产没有任何官方壁纸"
+            exit 1
+          fi
+          echo "内置资产校验通过：$count 张壁纸"
+
+      # ---------------- macOS ----------------
+      - name: "Fetch macOS app shell"
+        if: runner.os == 'macOS'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/ci-mac-shell.sh
+
+      - name: "Build macOS packages"
+        if: runner.os == 'macOS'
+        env:
+          WORKDADDY_SKIP_FINDER: "1"
+        run: bash scripts/build-mac-dmg.sh
+
+      - name: "Verify macOS packages"
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          version="$(grep -o "DAEMON_VERSION = '[^']*'" scripts/daemon.js | head -1 | cut -d"'" -f2)"
+          mount="$(mktemp -d)"
+          for dmg in release/macos/*-"$version".dmg; do
+            hdiutil attach -nobrowse -readonly -mountpoint "$mount" "$dmg" >/dev/null
+            app="$(find "$mount" -maxdepth 1 -name '*.app' | head -1)"
+            plist_version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")"
+            [ "$plist_version" = "$version" ] || { echo "::error::$dmg Info.plist 版本 $plist_version != $version"; exit 1; }
+            grep -q "const DAEMON_VERSION = '$version';" "$app/Contents/Resources/scripts/daemon.js" \
+              || { echo "::error::$dmg 内 daemon.js 版本不匹配"; exit 1; }
+            [ -x "$app/Contents/MacOS/launcher" ] || { echo "::error::$dmg launcher 不可执行"; exit 1; }
+            hdiutil detach "$mount" >/dev/null
+          done
+          rm -rf "$mount"
+          echo "macOS 产物校验通过"
+
+      # ---------------- Linux ----------------
+      - name: "Build Linux packages"
+        if: runner.os == 'Linux'
+        run: bash scripts/build-linux-deb.sh
+
+      - name: "Verify Linux packages"
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          version="$(grep -o "DAEMON_VERSION = '[^']*'" scripts/daemon.js | head -1 | cut -d"'" -f2)"
+          for deb in release/linux/*_"$version"_*.deb; do
+            dpkg-deb --field "$deb" Version | grep -qx "$version" \
+              || { echo "::error::$deb 版本不匹配"; exit 1; }
+            dpkg-deb --contents "$deb" | grep -q 'scripts/runtime/node/node$' \
+              || { echo "::error::$deb 缺少内置 Node 运行时"; exit 1; }
+            if dpkg-deb --contents "$deb" | grep -q '安装失败自主解决提示词\|\.zip$'; then
+              echo "::error::$deb 包含禁止交付的文件"
+              exit 1
+            fi
+          done
+          echo "Linux 产物校验通过"
+
+      # ---------------- Windows ----------------
+      - name: "Set up Go"
+        if: runner.os == 'Windows'
+        uses: actions/setup-go@v7
+        with:
+          go-version: "1.27.0"
+          cache: false
+
+      - name: "Install Inno Setup"
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          choco upgrade innosetup --version=6.7.1 --allow-downgrade --no-progress --yes
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup 安装失败: $LASTEXITCODE" }
+
+      - name: "Build Windows staging packages"
+        if: runner.os == 'Windows'
+        run: bash scripts/build-win-zip.sh
+
+      - name: "Build Windows Setup.exe and portable ZIP"
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $version = if ($env:WORKDADDY_BUILD_VERSION) { $env:WORKDADDY_BUILD_VERSION } else {
+            (Select-String -Path scripts\daemon.js -Pattern "const DAEMON_VERSION = '([^']+)'").Matches[0].Groups[1].Value
+          }
+          $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
+          foreach ($profile in @('workbuddy-cn', 'workbuddy-ai')) {
+            powershell.exe -NoLogo -NoProfile -ExecutionPolicy RemoteSigned `
+              -File .\scripts\build-win-installer.ps1 -IsccPath $iscc -Profile $profile -Version $version
+            if ($LASTEXITCODE -ne 0) { throw "$profile Setup.exe 构建失败: $LASTEXITCODE" }
+          }
+
+      - name: "Verify Windows packages"
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $version = if ($env:WORKDADDY_BUILD_VERSION) { $env:WORKDADDY_BUILD_VERSION } else {
+            (Select-String -Path scripts\daemon.js -Pattern "const DAEMON_VERSION = '([^']+)'").Matches[0].Groups[1].Value
+          }
+          $expected = @(
+            "WorkDaddy-Setup-$version.exe", "WorkDaddy-AI-Setup-$version.exe",
+            "WorkDaddy-Portable-$version.zip", "WorkDaddy-AI-Portable-$version.zip"
+          )
+          $actual = @(Get-ChildItem -LiteralPath release\windows -File | ForEach-Object Name)
+          if (@(Compare-Object $expected $actual).Count -ne 0) {
+            throw "Windows 发行产物不匹配: $($actual -join ', ')"
+          }
+          foreach ($profile in @('workbuddy-cn', 'workbuddy-ai')) {
+            $name = if ($profile -eq 'workbuddy-ai') { 'WorkDaddy-AI' } else { 'WorkDaddy' }
+            $extract = Join-Path $env:RUNNER_TEMP ("portable-$profile")
+            Expand-Archive -LiteralPath "release\windows\$name-Portable-$version.zip" -DestinationPath $extract -Force
+            foreach ($file in @('WorkDaddy.portable', 'Start-WorkDaddy.cmd', 'Stop-WorkDaddy.cmd', 'WorkDaddyLauncher.exe', 'scripts\runtime\node\node.exe')) {
+              if (-not (Test-Path -LiteralPath (Join-Path $extract $file) -PathType Leaf)) { throw "$name ZIP 缺少 $file" }
+            }
+            if ((Get-Content -LiteralPath (Join-Path $extract 'scripts\profile-id.txt') -Raw).Trim() -ne $profile) { throw "$name ZIP profile 错误" }
+            $daemon = Get-Content -LiteralPath (Join-Path $extract 'scripts\daemon.js') -Raw
+            if ($daemon -notmatch "const DAEMON_VERSION = '$([regex]::Escape($version))'") { throw "$name ZIP daemon 版本错误" }
+            if (Test-Path -LiteralPath (Join-Path $extract 'Install-WorkDaddy.cmd')) { throw "$name ZIP 包含安装入口" }
+            if (Test-Path -LiteralPath (Join-Path $extract 'Uninstall-WorkDaddy.cmd')) { throw "$name ZIP 包含卸载入口" }
+          }
+          Write-Output "Windows 产物校验通过"
+
+      - name: "Upload artifacts"
+        uses: actions/upload-artifact@v7
+        with:
+          name: wd-${{ steps.ref.outputs.suffix }}-${{ matrix.artifact }}
+          path: |
+            release/macos/*.dmg
+            release/linux/*.deb
+            release/windows/WorkDaddy-Setup-*.exe
+            release/windows/WorkDaddy-AI-Setup-*.exe
+            release/windows/WorkDaddy-Portable-*.zip
+            release/windows/WorkDaddy-AI-Portable-*.zip
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: "Check for uncommitted changes"
+        run: git diff --exit-code
+
+  comment:
+    name: "PR summary"
+    needs: build
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - name: "Create or update build comment"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+          SUFFIX: wd-pr-${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          marker='<!-- workdaddy-build -->'
+          # 同名 workflow 的并发会取消旧运行，这里只更新机器人自己的评论，避免刷屏。
+          comment_id="$(gh api --paginate "repos/$REPO/issues/$PR/comments?per_page=100" \
+            --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.body | contains(\"$marker\"))) | .id" | sed -n '1p')"
+          body="$(printf '%s\n**构建通过：macOS / Windows / Linux**\n\n- 提交：`%s`\n- 产物：`%s-macos`、`%s-linux`、`%s-windows`\n' \
+            "$marker" "$SHA" "$SUFFIX" "$SUFFIX" "$SUFFIX")"
+          if [ -n "$comment_id" ]; then
+            gh api -X PATCH "repos/$REPO/issues/comments/$comment_id" -f body="$body" >/dev/null
+          else
+            gh api -X POST "repos/$REPO/issues/$PR/comments" -f body="$body" >/dev/null
+          fi

@@ -627,6 +627,17 @@ test('update source points at the published repository', () => {
   assert.match(iss, /AppUpdatesURL=https:\/\/github\.com\/Ghost64847\/WorkDaddy\/releases/);
 });
 
+test('about page repository links open through the daemon', () => {
+  const inject = read('inject.js');
+  const start = inject.indexOf("var aboutSupport = aboutPane.querySelector('.wbs-about-support')");
+  assert.ok(start > 0, '关于页必须绑定外链点击处理');
+  const block = inject.slice(start, start + 800);
+  assert.match(block, /closest\('a\[href\]'\)/);
+  assert.match(block, /ev\.preventDefault\(\)/);
+  assert.match(block, /\/api\/open-url/);
+  assert.match(block, /https\?:\\\/\\\//);
+});
+
 test('release scripts synchronize daemon version and build id', () => {
   const daemon = read('daemon.js');
   const win = fs.readFileSync(path.join(repoRoot, 'scripts', 'build-win-zip.sh'), 'utf8');
@@ -795,7 +806,7 @@ test('Windows release packages bundle a pinned Node runtime and build a user-lev
   const build = fs.readFileSync(path.join(repoRoot, 'scripts', 'build-win-zip.sh'), 'utf8');
   const installer = fs.readFileSync(path.join(repoRoot, 'scripts', 'build-win-installer.ps1'), 'utf8');
   const iss = fs.readFileSync(path.join(repoRoot, 'scripts', 'win', 'workdaddy.iss'), 'utf8');
-  const workflow = fs.readFileSync(path.join(repoRoot, '.github', 'workflows', 'build-win.yml'), 'utf8');
+  const workflow = fs.readFileSync(path.join(repoRoot, '.github', 'workflows', 'build.yml'), 'utf8');
   const launcher = read('launcher.cmd');
   assert.match(build, /NODE_VERSION=.*22\.23\.1/);
   assert.match(build, /NODE_SHA256=.*7df0bc9375723f4a86b3aa1b7cc73342423d9677a8df4538aca31a049e309c29/);
@@ -807,13 +818,13 @@ test('Windows release packages bundle a pinned Node runtime and build a user-lev
   assert.match(installer, /ZIP 内部 daemon 版本/);
   assert.match(installer, /bundled Node runtime/);
   assert.match(workflow, /WORKDADDY_BUILD_VERSION:/);
-  assert.match(workflow, /-Version \$\{\{ steps\.ver\.outputs\.version \}\}/);
+  assert.match(workflow, /-Version \$version/);
   assert.match(iss, /PrivilegesRequired=lowest/);
   assert.match(iss, /runtime|scripts\\\*/i);
   assert.match(iss, /WorkDaddyLauncher\.exe/);
   assert.doesNotMatch(iss, /install-win\.ps1|launcher-hidden\.vbs|wscript\.exe/i);
   assert.match(build, /GOOS=windows GOARCH=amd64/);
-  assert.match(workflow, /actions\/setup-go@v5/);
+  assert.match(workflow, /actions\/setup-go@v7/);
   assert.match(workflow, /(?:Install Inno Setup|安装 Inno Setup)/);
   assert.match(workflow, /build-win-installer\.ps1/);
   assert.match(workflow, /release\/windows\/WorkDaddy-Setup-\*\.exe/);
@@ -821,7 +832,7 @@ test('Windows release packages bundle a pinned Node runtime and build a user-lev
 });
 
 test('Windows release publishes paired Setup.exe and portable ZIP artifacts', () => {
-  const workflow = fs.readFileSync(path.join(repoRoot, '.github', 'workflows', 'build-win.yml'), 'utf8');
+  const workflow = fs.readFileSync(path.join(repoRoot, '.github', 'workflows', 'build.yml'), 'utf8');
   const installer = read('build-win-installer.ps1');
   const build = read('build-win-zip.sh');
   const start = read('Start-WorkDaddy.cmd');

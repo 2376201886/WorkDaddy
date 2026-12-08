@@ -12,20 +12,8 @@ CodeBuddy support targets its **Electron agent window**, not the VS Code editor 
 ![Platform](https://img.shields.io/badge/platform-macOS%2011%2B%20%7C%20Windows%2010%2F11%20%7C%20Linux-lightgrey)
 ![Node](https://img.shields.io/badge/node-%E2%89%A522.13-green)
 
----
-
-## 💖 Sponsors
-
-> Want to be featured here? [Contact us](mailto:richdaddycashmany@163.com).
-
-<table>
-<tr>
-<td width="180" align="center" valign="middle">
-  <a href="https://nagora.ai/"><img src="docs/images/nagora.png" alt="Nagora" width="150"></a>
-</td>
-<td valign="middle"><a href="https://nagora.ai/">Nagora</a> is a multi-model AI API gateway built for developers and teams. With a single account and API key, you can access more than 26 leading text and image models through one unified interface. It is compatible with OpenAI, Anthropic, and Gemini protocols and integrates seamlessly with development tools such as Claude Code, Codex, and Gemini CLI. The platform provides intelligent routing, automatic failover, transparent pricing, and consolidated billing, along with budget management, rate limiting, and concurrency controls. This makes AI usage more reliable and manageable across individual development, team collaboration, and production environments. No changes to your existing application are required. Simply replace the Base URL and API key to complete the integration in as little as one minute.</td>
-</tr>
-</table>
+> [!NOTE]
+> This project continues [babygoton/WorkDaddy](https://github.com/babygoton/WorkDaddy). The original repository has been deleted; maintenance, auto-updates, and release packages now live at [Ghost64847/WorkDaddy](https://github.com/Ghost64847/WorkDaddy).
 
 ---
 

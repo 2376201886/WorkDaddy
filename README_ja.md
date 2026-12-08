@@ -12,20 +12,8 @@ CodeBuddy への対応は、VS Code のエディターのモードではなく�
 ![Platform](https://img.shields.io/badge/platform-macOS%2011%2B%20%7C%20Windows%2010%2F11%20%7C%20Linux-lightgrey)
 ![Node](https://img.shields.io/badge/node-%E2%89%A522.13-green)
 
----
-
-## 💖 スポンサー
-
-> ここに広告を掲載しませんか？お気軽に[お問い合わせください](mailto:richdaddycashmany@163.com)。
-
-<table>
-<tr>
-<td width="180" align="center" valign="middle">
-  <a href="https://nagora.ai/"><img src="docs/images/nagora.png" alt="Nagora" width="150"></a>
-</td>
-<td valign="middle"><a href="https://nagora.ai/">Nagora</a>は、開発者やチーム向けに設計されたマルチモデルAI APIゲートウェイです。1つのアカウントと1つのAPIキーだけで、26種類以上の主要なテキストモデルおよび画像モデルを一元的に利用できます。OpenAI、Anthropic、Geminiの各プロトコルに対応し、Claude Code、Codex、Gemini CLIなどの開発ツールにもシームレスに接続できます。 プラットフォームには、インテリジェントルーティング、自動フェイルオーバー、透明性の高い料金体系、請求の一元管理に加え、予算管理、レート制限、同時実行数の制御機能が備わっています。これにより、個人開発、チームでの共同作業、本番環境におけるAI APIの利用を、より安定的かつ柔軟に管理できます。 既存のアプリケーションを改修する必要はありません。Base URLとAPIキーを置き換えるだけで、最短1分で導入を完了できます。</td>
-</tr>
-</table>
+> [!NOTE]
+> 本プロジェクトは [babygoton/WorkDaddy](https://github.com/babygoton/WorkDaddy) の後継です。元のリポジトリは削除済みで、今後のメンテナンス・自動更新・インストーラーの配布は [Ghost64847/WorkDaddy](https://github.com/Ghost64847/WorkDaddy) に移行しました。
 
 ---
 

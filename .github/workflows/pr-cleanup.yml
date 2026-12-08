@@ -1,0 +1,42 @@
+name: "PR Cleanup"
+
+# PR 关闭后删除该 PR 的构建产物（Build 工作流以 wd-pr-<编号>-* 命名），
+# 避免仓库存储被历史 PR 产物长期占用。
+on:
+  pull_request:
+    types:
+      - closed
+
+permissions:
+  actions: write
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  cleanup:
+    name: "Cleanup PR artifacts"
+    runs-on: ubuntu-latest
+    steps:
+      - name: "Delete PR build artifacts"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          prefix="wd-pr-${PR}-"
+          ids="$(gh api --paginate "repos/$REPO/actions/artifacts?per_page=100" \
+            --jq ".artifacts[] | select(.name | startswith(\"$prefix\")) | .id")"
+          if [ -z "$ids" ]; then
+            echo "没有需要清理的 PR 产物"
+            exit 0
+          fi
+          deleted=0
+          while IFS= read -r id; do
+            [ -n "$id" ] || continue
+            gh api -X DELETE "repos/$REPO/actions/artifacts/$id" >/dev/null
+            deleted=$((deleted + 1))
+          done <<< "$ids"
+          echo "已删除 $deleted 个 PR 产物"

@@ -1,0 +1,44 @@
+name: "Lint"
+
+# 快速静态检查：JS 语法、JSON 解析、行尾与空白规范。零警告是硬要求。
+on:
+  push:
+    branches:
+      - "**"
+      - "!release"
+    tags:
+      - "*"
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  lint:
+    name: "Lint"
+    runs-on: ubuntu-latest
+    steps:
+      - name: "Checkout code"
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      - name: "Set up Node.js"
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+
+      - name: "Check formatting and syntax"
+        run: bash scripts/ci-lint.sh
+
+      - name: "Check for uncommitted changes"
+        run: git diff --exit-code
