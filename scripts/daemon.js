@@ -548,8 +548,9 @@ const primaryAccountStore = createPrimaryAccountStore(DATA_DIR, (uid) => fs.exis
 // #507: explicit cleanup of old Windows client temp files, only before a verified cold launch.
 // 1.2.81：在共享目标分支加入视频壁纸及失败重试、主题路径边界修复。
 // 1.2.85：成长计划连续登录奖励支持在面板内直接领取到对应账号。
-const DAEMON_VERSION = '1.2.90';
-const DAEMON_BUILD_ID = 'release-1.2.90-sidebar-indexed-sessions';
+// 1.2.91：更新源切换为 Ghost64847/WorkDaddy，面板与安装包的仓库链接同步。
+const DAEMON_VERSION = '1.2.91';
+const DAEMON_BUILD_ID = 'release-1.2.91-update-repo-repoint';
 const usageReporter = createUsageReporter({ profile: PROFILE.id, version: DAEMON_VERSION });
 configureAutomationRuntime({version: DAEMON_VERSION, profileId: PROFILE.id, platform: process.platform});
 const automationDiscovery = createAutomationDiscovery({
@@ -759,7 +760,7 @@ async function selectCdpPort(logFn = log) {
  * 面板红点提示 → 用户点更新 → daemon 下载 dmg + SHA-256 校验 → 挂载拷贝出新 app →
  * 写 apply-update.sh 由独立脚本接管替换（运行中的 app 无法自删，必须由外部脚本完成）→ relaunch。
  */
-const UPDATE_REPO = process.env.WBSWITCH_UPDATE_REPO || 'babygoton/WorkDaddy';
+const UPDATE_REPO = process.env.WBSWITCH_UPDATE_REPO || 'Ghost64847/WorkDaddy';
 // 更新源降级链：GitHub 优先，请求失败（超时/非 200/解析失败）自动降级 Gitee 国内镜像。
 // 检测与下载始终使用同一个源；下载 URL 只允许从这两个白名单 origin 派生，不信任响应里的任意 URL。
 const UPDATE_SOURCES = [
@@ -1112,7 +1113,7 @@ function downloadUpdateInternal() {
   }
   if (!expectSha) {
     // Gitee 镜像无 digest、notes 也不强制维护哈希：来源已被白名单限定为
-    // gitee.com/babygoton/WorkDaddy，跳过完整性校验（notes 里有哈希时仍会校验）。
+    // gitee.com/Ghost64847/WorkDaddy，跳过完整性校验（notes 里有哈希时仍会校验）。
     log('[update] Gitee 镜像未提供 SHA-256，跳过完整性校验（下载源已限定白名单）');
     updateDebug('download-skip-sha256', { source: updateState.source, latest: updateState.latest, target: path.basename(target) });
   }
@@ -13193,7 +13194,7 @@ function handleApi(req, res) {
       version: DAEMON_VERSION,
       appVersion: appVersion,
       license: 'AGPL-3.0',
-      repository: 'https://github.com/babygoton/WorkDaddy',
+      repository: 'https://github.com/Ghost64847/WorkDaddy',
       principle: '本机回环 CDP 注入 · 不改官方安装包',
       platform: IS_WIN ? 'Windows 10+（x64）' : IS_MAC ? 'macOS 11+' : 'Linux',
       author: WORKDADDY_INSTALL_NAME,

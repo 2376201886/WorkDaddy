@@ -164,7 +164,7 @@ Linux でソースからインストールする場合は、適切な `WBSWITCH_
 ### ソースから実行する（開発者向け）
 
 ```bash
-git clone https://github.com/babygoton/WorkDaddy.git
+git clone https://github.com/Ghost64847/WorkDaddy.git
 cd WorkDaddy
 bash scripts/install.sh           # Create the backup directory and start the daemon
 bash scripts/relaunch-with-cdp.sh  # Launch WorkBuddy with CDP on port 9222
@@ -263,7 +263,7 @@ WorkBuddy または CodeBuddy の Electron のウィンドウの右下にある�
 
 #### 公開タスクを投稿する
 
-**Discover tasks** には、公開されている GitHub と Gitee のリポジトリのタスクが一覧表示されます。推奨される構成については、[`babygoton/workdaddy-official-plugin`](https://github.com/babygoton/workdaddy-official-plugin) をご覧ください：
+**Discover tasks** には、公開されている GitHub と Gitee のリポジトリのタスクが一覧表示されます。推奨される構成については、[`Ghost64847/workdaddy-official-plugin`](https://github.com/Ghost64847/workdaddy-official-plugin) をご覧ください：
 
 1. サンプルのリポジトリをクローンし、不要なサンプルのタスクを削除します。
 2. タスクの JSON ファイルを `tasks/` ディレクトリに置きます（1 ファイルあたり最大 1 MiB、1 リポジトリあたり最大 200 タスク）。
@@ -303,11 +303,11 @@ Accounts のページの右上にある **Export** と **Import** を使いま�
 
 ## Star History
 
-<a href="https://www.star-history.com/?repos=babygoton%2Fworkdaddy&type=date&legend=top-left">
+<a href="https://www.star-history.com/?repos=Ghost64847%2Fworkdaddy&type=date&legend=top-left">
  <picture>
-   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=babygoton/workdaddy&type=date&theme=dark&legend=top-left" />
-   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=babygoton/workdaddy&type=date&legend=top-left" />
-   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=babygoton/workdaddy&type=date&legend=top-left" />
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=Ghost64847/workdaddy&type=date&theme=dark&legend=top-left" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=Ghost64847/workdaddy&type=date&legend=top-left" />
+   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=Ghost64847/workdaddy&type=date&legend=top-left" />
  </picture>
 </a>
 

@@ -164,7 +164,7 @@ For Linux source installation, use `scripts/install-linux.sh` and `scripts/relau
 ### Run from source (developers)
 
 ```bash
-git clone https://github.com/babygoton/WorkDaddy.git
+git clone https://github.com/Ghost64847/WorkDaddy.git
 cd WorkDaddy
 bash scripts/install.sh           # Create the backup directory and start the daemon
 bash scripts/relaunch-with-cdp.sh  # Launch WorkBuddy with CDP on port 9222
@@ -263,7 +263,7 @@ Task definitions are stored locally and executed by the WorkDaddy daemon. Schedu
 
 #### Submit public tasks
 
-**Discover tasks** lists tasks from public GitHub and Gitee repositories. See [`babygoton/workdaddy-official-plugin`](https://github.com/babygoton/workdaddy-official-plugin) for the recommended layout:
+**Discover tasks** lists tasks from public GitHub and Gitee repositories. See [`Ghost64847/workdaddy-official-plugin`](https://github.com/Ghost64847/workdaddy-official-plugin) for the recommended layout:
 
 1. Clone the example repository and remove the sample tasks you do not need.
 2. Put your task JSON files in the `tasks/` directory (up to 1 MiB per file, up to 200 tasks per repository).
@@ -303,11 +303,11 @@ This project is licensed under the **[GNU Affero General Public License v3.0](LI
 
 ## Star History
 
-<a href="https://www.star-history.com/?repos=babygoton%2Fworkdaddy&type=date&legend=top-left">
+<a href="https://www.star-history.com/?repos=Ghost64847%2Fworkdaddy&type=date&legend=top-left">
  <picture>
-   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=babygoton/workdaddy&type=date&theme=dark&legend=top-left" />
-   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=babygoton/workdaddy&type=date&legend=top-left" />
-   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=babygoton/workdaddy&type=date&legend=top-left" />
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=Ghost64847/workdaddy&type=date&theme=dark&legend=top-left" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=Ghost64847/workdaddy&type=date&legend=top-left" />
+   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=Ghost64847/workdaddy&type=date&legend=top-left" />
  </picture>
 </a>
 

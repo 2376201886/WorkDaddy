@@ -252,7 +252,7 @@ test('automation UI preloads discovery and exposes fuzzy task search and import'
   assert.doesNotMatch(source, /__wbsDiscoveryPage|data-auto-discovery-page|wbs-auto-discovery-pagination/);
   assert.match(source, /我也要出现在这里/);
   assert.match(source, /wbs-auto-discovery-head-actions \[data-auto-discovery-guide\]/);
-  assert.match(source, /git clone https:\/\/github\.com\/babygoton\/workdaddy-official-plugin\.git/);
+  assert.match(source, /git clone https:\/\/github\.com\/Ghost64847\/workdaddy-official-plugin\.git/);
   assert.match(source, /<ol><li>克隆示例仓库/);
   assert.match(source, /WorkDaddyAutomationRepository<\/code>/);
   assert.match(source, /WorkDaddyAutomationRepository。/);

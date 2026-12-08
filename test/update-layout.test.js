@@ -620,6 +620,13 @@ test('Windows installer writes through the console API for PowerShell 5.1 compat
   assert.doesNotMatch(entry, /\bWrite-Host\b/);
 });
 
+test('update source points at the published repository', () => {
+  const daemon = read('daemon.js');
+  const iss = read(path.join('win', 'workdaddy.iss'));
+  assert.match(daemon, /const UPDATE_REPO = process\.env\.WBSWITCH_UPDATE_REPO \|\| 'Ghost64847\/WorkDaddy';/);
+  assert.match(iss, /AppUpdatesURL=https:\/\/github\.com\/Ghost64847\/WorkDaddy\/releases/);
+});
+
 test('release scripts synchronize daemon version and build id', () => {
   const daemon = read('daemon.js');
   const win = fs.readFileSync(path.join(repoRoot, 'scripts', 'build-win-zip.sh'), 'utf8');

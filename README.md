@@ -181,7 +181,7 @@ WBSWITCH_PROFILE=codebuddy-cn bash /opt/codedaddy-cn/scripts/systemd-install-lin
 在 Linux 主机上执行：
 
 ```bash
-git clone https://github.com/babygoton/WorkDaddy.git
+git clone https://github.com/Ghost64847/WorkDaddy.git
 cd WorkDaddy
 bash scripts/install-linux.sh
 bash scripts/relaunch-with-cdp-linux.sh
@@ -199,7 +199,7 @@ bash scripts/workbuddy-ai-linux.sh relaunch
 ### 从源码运行（开发者）
 
 ```bash
-git clone https://github.com/babygoton/WorkDaddy.git
+git clone https://github.com/Ghost64847/WorkDaddy.git
 cd WorkDaddy
 bash scripts/install.sh        # 创建备份目录 + 启动守护进程
 bash scripts/relaunch-with-cdp.sh   # 把 WorkBuddy 切换到调试模式（端口 9222）
@@ -298,7 +298,7 @@ WorkBuddy / CodeBuddy Electron 窗口右下角的机器人按钮 → 弹出面�
 
 #### 提交公开任务
 
-「发现任务」收录 GitHub 和 Gitee 公开仓库中的任务，参考示例仓库 [`babygoton/workdaddy-official-plugin`](https://github.com/babygoton/workdaddy-official-plugin)：
+「发现任务」收录 GitHub 和 Gitee 公开仓库中的任务，参考示例仓库 [`Ghost64847/workdaddy-official-plugin`](https://github.com/Ghost64847/workdaddy-official-plugin)：
 
 1. 克隆示例仓库，删掉 `tasks/` 目录里不需要的示例任务；
 2. 把自己的自动化任务 JSON 放进 `tasks/` 目录（单个文件不超过 1 MiB，每个仓库最多收录 200 个）；
@@ -338,11 +338,11 @@ WorkBuddy / CodeBuddy Electron 窗口右下角的机器人按钮 → 弹出面�
 
 ---
 
-<a href="https://www.star-history.com/?repos=babygoton%2Fworkdaddy&type=date&legend=top-left">
+<a href="https://www.star-history.com/?repos=Ghost64847%2Fworkdaddy&type=date&legend=top-left">
  <picture>
-   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=babygoton/workdaddy&type=date&theme=dark&legend=top-left" />
-   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=babygoton/workdaddy&type=date&legend=top-left" />
-   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=babygoton/workdaddy&type=date&legend=top-left" />
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=Ghost64847/workdaddy&type=date&theme=dark&legend=top-left" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=Ghost64847/workdaddy&type=date&legend=top-left" />
+   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=Ghost64847/workdaddy&type=date&legend=top-left" />
  </picture>
 </a>
 
