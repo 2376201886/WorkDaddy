@@ -57,7 +57,7 @@ jobs:
         env:
           INPUT_VERSION: ${{ inputs.version }}
         run: |
-          source_version="$(grep -o "DAEMON_VERSION = '[^']*'" scripts/daemon.js | head -1 | cut -d"'" -f2)"
+          source_version="$(grep -m1 -o "DAEMON_VERSION = '[^']*'" scripts/daemon.js | cut -d"'" -f2)"
           version="${INPUT_VERSION:-$source_version}"
           if [ "${INPUT_VERSION:-}" != "" ] && [ "$INPUT_VERSION" != "$source_version" ]; then
             echo "::error::输入的版本号 $INPUT_VERSION 与 scripts/daemon.js 的 $source_version 不一致"
@@ -167,7 +167,7 @@ jobs:
         if: runner.os == 'macOS'
         run: |
           set -euo pipefail
-          version="$(grep -o "DAEMON_VERSION = '[^']*'" scripts/daemon.js | head -1 | cut -d"'" -f2)"
+          version="$(grep -m1 -o "DAEMON_VERSION = '[^']*'" scripts/daemon.js | cut -d"'" -f2)"
           mount="$(mktemp -d)"
           for dmg in release/macos/*-"$version".dmg; do
             hdiutil attach -nobrowse -readonly -mountpoint "$mount" "$dmg" >/dev/null
@@ -191,13 +191,16 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           set -euo pipefail
-          version="$(grep -o "DAEMON_VERSION = '[^']*'" scripts/daemon.js | head -1 | cut -d"'" -f2)"
+          version="$(grep -m1 -o "DAEMON_VERSION = '[^']*'" scripts/daemon.js | cut -d"'" -f2)"
           for deb in release/linux/*_"$version"_*.deb; do
-            dpkg-deb --field "$deb" Version | grep -qx "$version" \
-              || { echo "::error::$deb 版本不匹配"; exit 1; }
-            dpkg-deb --contents "$deb" | grep -q 'scripts/runtime/node/node$' \
-              || { echo "::error::$deb 缺少内置 Node 运行时"; exit 1; }
-            if dpkg-deb --contents "$deb" | grep -q '安装失败自主解决提示词\|\.zip$'; then
+            pkg_version="$(dpkg-deb --field "$deb" Version)"
+            [ "$pkg_version" = "$version" ] || { echo "::error::$deb 版本 $pkg_version != $version"; exit 1; }
+            contents="$(dpkg-deb --contents "$deb")"
+            case "$contents" in
+              *"scripts/runtime/node/node"*) ;;
+              *) echo "::error::$deb 缺少内置 Node 运行时"; exit 1 ;;
+            esac
+            if grep -q '安装失败自主解决提示词' <<< "$contents" || grep -q '\.zip$' <<< "$contents"; then
               echo "::error::$deb 包含禁止交付的文件"
               exit 1
             fi
