@@ -144,7 +144,7 @@ test('sentry-report 在 Linux 上写入 $XDG_CONFIG_HOME，不创建 macOS 风�
     const r = spawnSync(
       process.execPath,
       ['-e', `require(${JSON.stringify(reporter)}).persistentInstallationId()`],
-      { env: { ...process.env, HOME: root, WBSWITCH_PROFILE: 'workbuddy-cn' }, encoding: 'utf8' },
+      { env: { ...process.env, HOME: root, XDG_CONFIG_HOME: path.join(root, '.config'), WBSWITCH_PROFILE: 'workbuddy-cn' }, encoding: 'utf8' },
     );
     assert.equal(r.status, 0, r.stderr || String(r.error));
     assert.ok(

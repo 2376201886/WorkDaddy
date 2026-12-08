@@ -115,7 +115,9 @@ test('CodeBuddy Windows binaries support the current CN name and separate editio
   assert.equal(isCodeBuddyBinary(legacyExe,'codebuddy-cn'),true);
   assert.equal(isCodeBuddyBinary(cnExe,'codebuddy-intl'),false);
   assert.equal(isCodeBuddyBinary(legacyExe,'codebuddy-intl'),false);
-  const expectedPathName = process.platform === 'win32' ? 'CodeBuddy CN.exe' : 'CodeBuddy CN.app';
+  const expectedPathName = process.platform === 'win32'
+    ? 'CodeBuddy CN.exe'
+    : process.platform === 'darwin' ? 'CodeBuddy CN.app' : 'codebuddy';
   assert.equal(path.basename(PROFILES['codebuddy-cn'].appPath), expectedPathName);
 });
 

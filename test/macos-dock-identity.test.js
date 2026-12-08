@@ -4,15 +4,22 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
-test('packaged macOS launcher starts the app through LaunchServices, not its Electron child', () => {
-  const root = path.join(__dirname, '..');
+
+const root = path.join(__dirname, '..');
+// WorkDaddy.app 是可复用发布壳，不在 Git 仓库中；干净检出（含 ubuntu CI）跳过该项，
+// macOS 打包任务会先用 scripts/ci-mac-shell.sh 取回壳再完整跑一遍测试。
+const packagedLauncher = path.join(root, 'WorkDaddy.app/Contents/MacOS/launcher');
+
+test('packaged macOS launcher starts the app through LaunchServices, not its Electron child', {
+  skip: !fs.existsSync(packagedLauncher) && 'WorkDaddy.app 壳不在工作区',
+}, () => {
   const build = fs.readFileSync(path.join(root, 'scripts/build-mac-dmg.sh'), 'utf8');
   const blocks = [...build.matchAll(/python3 - "\$PACKAGE_APP\/Contents\/MacOS\/launcher" <<'PY'\n([\s\S]*?)\nPY/g)];
   const os = require('node:os');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wbs-dock-'));
   try {
     const launcher = path.join(dir, 'launcher');
-    fs.copyFileSync(path.join(root, 'WorkDaddy.app/Contents/MacOS/launcher'), launcher);
+    fs.copyFileSync(packagedLauncher, launcher);
     for (const block of blocks) execFileSync('python3', ['-', launcher], { input: block[1] });
     const source = fs.readFileSync(launcher, 'utf8');
     assert.doesNotMatch(source, /nohup "\$APP_BIN"/);

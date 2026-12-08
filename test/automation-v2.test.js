@@ -39,7 +39,14 @@ test('automation v2 remains backward compatible and exposes generic runtime meta
   assert.equal(result.context.vars.stepTime, 1789574400123);
   assert.equal(result.context.vars.remaining, 5);
   assert.equal(result.context.vars.runId, 'run-test-1');
-  assert.equal(result.context.vars.today, '2026-09-17');
+  // localDate 使用电脑本地时区，CI（UTC）与本地开发（+08:00）日期不同，按同一时间戳现算期望值。
+  const startedAt = new Date(1789574400123);
+  const expectedToday = [
+    startedAt.getFullYear(),
+    String(startedAt.getMonth() + 1).padStart(2, '0'),
+    String(startedAt.getDate()).padStart(2, '0'),
+  ].join('-');
+  assert.equal(result.context.vars.today, expectedToday);
   assert.equal(result.context.vars.trigger, 'panelOpened');
 });
 

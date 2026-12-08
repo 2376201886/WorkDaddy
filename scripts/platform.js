@@ -150,7 +150,8 @@ function looksLikeSiblingRoot(value, isAiProfile) {
 function linuxDataRootCandidates(kind, options = {}) {
   const env = options.env || process.env;
   const home = options.home || os.homedir();
-  const xdgConfig = options.xdgConfigHome || envOr('XDG_CONFIG_HOME', path.join(home, '.config'));
+  const envXdg = env.XDG_CONFIG_HOME && String(env.XDG_CONFIG_HOME).trim();
+  const xdgConfig = options.xdgConfigHome || envXdg || path.join(home, '.config');
   const ai = isAiKind(kind);
   const productNames = ai
     ? ['workbuddy-ai', 'WorkBuddy AI', 'WorkBuddyAI']

@@ -146,6 +146,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/ci-mac-shell.sh
 
+      - name: "Set up Node.js"
+        if: runner.os == 'macOS'
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+
+      # 壳不在 Git 里，Verify sources 会跳过依赖壳的用例；这里带着真实壳再跑一遍全量测试。
+      - name: "Run tests with the packaged shell"
+        if: runner.os == 'macOS'
+        run: node --test test/*.test.js
+
       - name: "Build macOS packages"
         if: runner.os == 'macOS'
         env:
