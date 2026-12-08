@@ -21,6 +21,11 @@ if [ -z "$PYTHON_BIN" ]; then
   exit 2
 fi
 
+# Windows 控制台默认 cp1252，Python 打印中文（如 AI 包品牌化日志）会直接抛
+# UnicodeEncodeError；统一让脚本内的 Python 子进程使用 UTF-8 标准输出。
+export PYTHONIOENCODING=utf-8
+export PYTHONUTF8=1
+
 DIR="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$DIR"
 mkdir -p release/windows
