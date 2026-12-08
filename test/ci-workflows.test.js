@@ -10,7 +10,7 @@ test('build workflow compiles macOS, Windows and Linux on main/dev pushes', () =
   const build = workflow('build.yml');
   assert.match(build, /^\s+- main$/m);
   assert.match(build, /^\s+- dev$/m);
-  assert.match(build, /os: macos-latest/);
+  assert.match(build, /os: macos-15-intel/);
   assert.match(build, /os: ubuntu-latest/);
   assert.match(build, /os: windows-latest/);
   assert.match(build, /scripts\/build-mac-dmg\.sh/);

@@ -32,6 +32,15 @@ concurrency:
 permissions:
   contents: read
 
+# 无警告约定：
+# - GIT_CONFIG_* 让 checkout 的 `git init` 不再打印 master 分支提示；
+# - NODE_OPTIONS 隐藏 node:sqlite 的实验特性提示，其余真实告警仍然保留。
+env:
+  GIT_CONFIG_COUNT: "1"
+  GIT_CONFIG_KEY_0: "init.defaultBranch"
+  GIT_CONFIG_VALUE_0: "main"
+  NODE_OPTIONS: "--disable-warning=ExperimentalWarning"
+
 defaults:
   run:
     shell: bash
@@ -93,7 +102,7 @@ jobs:
       matrix:
         include:
           - name: macOS
-            os: macos-latest
+            os: macos-15-intel
             artifact: macos
           - name: Linux
             os: ubuntu-latest

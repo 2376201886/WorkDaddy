@@ -1264,12 +1264,12 @@ test('update release selection uses the highest source version and a packaged as
   assert.equal(typeof select, 'function');
   assert.equal(select([
     { source: 'github', order: 0, latest: '1.2.4', asset: { name: 'WorkDaddy-1.2.4-win64.zip' } },
-    { source: 'gitee', order: 1, latest: '1.2.5', asset: { name: 'WorkDaddy-Setup-1.2.5.exe' } },
-  ]).source, 'gitee');
+    { source: 'mirror', order: 1, latest: '1.2.5', asset: { name: 'WorkDaddy-Setup-1.2.5.exe' } },
+  ]).source, 'mirror');
   assert.equal(select([
     { source: 'github', order: 0, latest: '1.2.5', asset: null },
-    { source: 'gitee', order: 1, latest: '1.2.5', asset: { name: 'WorkDaddy-Setup-1.2.5.exe' } },
-  ]).source, 'gitee');
+    { source: 'mirror', order: 1, latest: '1.2.5', asset: { name: 'WorkDaddy-Setup-1.2.5.exe' } },
+  ]).source, 'mirror');
 });
 
 test('about page clears stale update UI when no newer version exists', () => {

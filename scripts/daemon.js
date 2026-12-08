@@ -762,11 +762,10 @@ async function selectCdpPort(logFn = log) {
  * 写 apply-update.sh 由独立脚本接管替换（运行中的 app 无法自删，必须由外部脚本完成）→ relaunch。
  */
 const UPDATE_REPO = process.env.WBSWITCH_UPDATE_REPO || 'Ghost64847/WorkDaddy';
-// 更新源降级链：GitHub 优先，请求失败（超时/非 200/解析失败）自动降级 Gitee 国内镜像。
-// 检测与下载始终使用同一个源；下载 URL 只允许从这两个白名单 origin 派生，不信任响应里的任意 URL。
+// 更新源只使用 GitHub Releases；检测与下载始终使用同一个源，下载 URL 只允许从
+// 该白名单 origin 派生，不信任响应里的任意 URL。
 const UPDATE_SOURCES = [
   { id: 'github', api: `https://api.github.com/repos/${UPDATE_REPO}/releases/latest`, downloadRoot: `https://github.com/${UPDATE_REPO}/releases/download` },
-  { id: 'gitee', api: `https://gitee.com/api/v5/repos/${UPDATE_REPO}/releases/latest`, downloadRoot: `https://gitee.com/${UPDATE_REPO}/releases/download` },
 ];
 const UPDATE_API = UPDATE_SOURCES[0].api; // 首选源（日志/调试兼容保留）
 const UPDATE_CHECK_INTERVAL = 6 * 3600 * 1000; // 每 6 小时检查一次（GitHub 未认证限流 60 次/h）
@@ -792,7 +791,7 @@ const updateState = {
   error: null,
   checkedAt: 0,
   attemptId: null,
-  source: null, // 本次/上次检查成功的更新源（github | gitee），用于粘性优先与面板展示
+  source: null, // 本次/上次检查成功的更新源（当前只有 github），用于粘性优先与面板展示
 };
 let updateTimer = null;
 let updateDownloadPromise = null;
@@ -927,7 +926,7 @@ function parseSha256(body) {
 }
 
 // 从 Release body 解析逐文件 SHA-256（sha256sum 格式行：`<hex64>  <文件名>`）。
-// Gitee 镜像没有 asset.digest 字段，多资产发布必须在 notes 里逐文件给哈希。
+// asset.digest 缺失时用 notes 里的逐文件哈希兜底（多资产发布建议在 notes 里给出）。
 function parseSha256Map(body) {
   const map = {};
   if (!body) return map;
@@ -1028,7 +1027,7 @@ function checkUpdate(force) {
       updateState.latest = latestCandidate.latest;
       updateState.hasUpdate = semverCompare(latestCandidate.latest, DAEMON_VERSION) > 0;
       updateState.source = selectedCandidate.source.id;
-      updateState.releaseUrl = selectedCandidate.rel.html_url || (selectedCandidate.source.id === 'gitee' ? `https://gitee.com/${UPDATE_REPO}/releases` : null);
+      updateState.releaseUrl = selectedCandidate.rel.html_url || `https://github.com/${UPDATE_REPO}/releases`;
       updateState.notes = latestCandidate.notes;
       updateState.dmgUrl = packageCandidate ? packageCandidate.dmgUrl : null;
       updateState.dmgSize = packageCandidate ? packageCandidate.dmgSize : 0;
@@ -1104,19 +1103,14 @@ function downloadUpdateInternal() {
     expectedSha256: expectSha,
     expectedSize: updateState.dmgSize,
   });
-  if (!expectSha && updateState.source !== 'gitee') {
+  if (!expectSha) {
+    // 更新源只有 GitHub，安装包必须带可信哈希（asset.digest 或 notes 里的逐文件哈希）。
     const error = new Error('发布未提供可信的 SHA-256，已停止更新');
     updateState.status = 'error';
     updateState.error = error.message;
     updateState.message = '安装包缺少完整性校验，已停止更新';
     updateDebug('download-error', { stage: 'preflight', error: error.message, target: path.basename(target) });
     return Promise.reject(error);
-  }
-  if (!expectSha) {
-    // Gitee 镜像无 digest、notes 也不强制维护哈希：来源已被白名单限定为
-    // gitee.com/Ghost64847/WorkDaddy，跳过完整性校验（notes 里有哈希时仍会校验）。
-    log('[update] Gitee 镜像未提供 SHA-256，跳过完整性校验（下载源已限定白名单）');
-    updateDebug('download-skip-sha256', { source: updateState.source, latest: updateState.latest, target: path.basename(target) });
   }
   if (fs.existsSync(target)) {
     const checked = validateUpdateArtifact(target, expectSha);
