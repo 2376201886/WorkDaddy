@@ -552,8 +552,9 @@ const primaryAccountStore = createPrimaryAccountStore(DATA_DIR, (uid) => fs.exis
 // 1.2.92：关于页 GitHub / 问题反馈改由 daemon 调用系统浏览器打开（渲染进程拦截 target=_blank）。
 // 1.2.93：CodeDaddy 5.x 会话大小改按原生 projects 转录统计；README 移除社区支持并更新 Star History。
 // 1.2.94：账号读取跳过空的 account 占位对象，继续回退 allAccounts（WorkBuddy 5.12.x）。
-const DAEMON_VERSION = '1.2.94';
-const DAEMON_BUILD_ID = 'release-1.2.94-auth-placeholder-fallback';
+// 1.2.95：恢复 Gitee 镜像更新降级源（Ghost47/WorkDaddy），README 增加镜像入口。
+const DAEMON_VERSION = '1.2.95';
+const DAEMON_BUILD_ID = 'release-1.2.95-gitee-fallback';
 const usageReporter = createUsageReporter({ profile: PROFILE.id, version: DAEMON_VERSION });
 configureAutomationRuntime({version: DAEMON_VERSION, profileId: PROFILE.id, platform: process.platform});
 const automationDiscovery = createAutomationDiscovery({
@@ -759,15 +760,17 @@ async function selectCdpPort(logFn = log) {
 }
 
 /* ================= 自动更新（GitHub Releases 检查 + 下载 + 辅助脚本替换） =================
- * 业界标准（Sparkle 同款链路）：daemon 定时请求 GitHub Releases API 取最新 tag/资产，
+ * 业界标准（Sparkle 同款链路）：daemon 定时请求 Releases API 取最新 tag/资产，
  * 面板红点提示 → 用户点更新 → daemon 下载 dmg + SHA-256 校验 → 挂载拷贝出新 app →
  * 写 apply-update.sh 由独立脚本接管替换（运行中的 app 无法自删，必须由外部脚本完成）→ relaunch。
  */
 const UPDATE_REPO = process.env.WBSWITCH_UPDATE_REPO || 'Ghost64847/WorkDaddy';
-// 更新源只使用 GitHub Releases；检测与下载始终使用同一个源，下载 URL 只允许从
-// 该白名单 origin 派生，不信任响应里的任意 URL。
+const GITEE_REPO = process.env.WBSWITCH_GITEE_REPO || 'Ghost47/WorkDaddy';
+// 更新源按顺序尝试：GitHub 优先，失败时降级到 Gitee 镜像。检测与下载始终使用
+// 同一个源；下载 URL 只允许从该源的白名单 origin 派生，不信任响应里的任意 URL。
 const UPDATE_SOURCES = [
   { id: 'github', api: `https://api.github.com/repos/${UPDATE_REPO}/releases/latest`, downloadRoot: `https://github.com/${UPDATE_REPO}/releases/download` },
+  { id: 'gitee', api: `https://gitee.com/api/v5/repos/${GITEE_REPO}/releases/latest`, downloadRoot: `https://gitee.com/${GITEE_REPO}/releases/download` },
 ];
 const UPDATE_API = UPDATE_SOURCES[0].api; // 首选源（日志/调试兼容保留）
 const UPDATE_CHECK_INTERVAL = 6 * 3600 * 1000; // 每 6 小时检查一次（GitHub 未认证限流 60 次/h）
@@ -793,7 +796,7 @@ const updateState = {
   error: null,
   checkedAt: 0,
   attemptId: null,
-  source: null, // 本次/上次检查成功的更新源（当前只有 github），用于粘性优先与面板展示
+  source: null, // 本次/上次检查成功的更新源（github | gitee），用于粘性优先与面板展示
 };
 let updateTimer = null;
 let updateDownloadPromise = null;
@@ -976,13 +979,14 @@ function selectUpdateAsset(source, rel) {
 function makeUpdateCandidate(source, rel, order) {
   const latest = String(rel.tag_name || '').replace(/^v/, '');
   if (!latest) return null;
-  const notes = (rel.body || '').slice(0, 2000);
+  const fullNotes = String(rel.body || '');
+  const notes = fullNotes.slice(0, 2000);
   const asset = selectUpdateAsset(source, rel);
   return {
     source, order, rel, latest, notes, asset,
     dmgUrl: asset ? `${source.downloadRoot}/${rel.tag_name}/${asset.name}` : null,
     dmgSize: asset ? (Number(asset.size) || 0) : 0,
-    dmgSha256: asset ? (normalizeAssetSha256(asset.digest) || parseSha256Map(notes)[asset.name] || parseSha256(notes)) : null,
+    dmgSha256: asset ? (normalizeAssetSha256(asset.digest) || parseSha256Map(fullNotes)[asset.name] || parseSha256(fullNotes)) : null,
   };
 }
 
@@ -1029,7 +1033,9 @@ function checkUpdate(force) {
       updateState.latest = latestCandidate.latest;
       updateState.hasUpdate = semverCompare(latestCandidate.latest, DAEMON_VERSION) > 0;
       updateState.source = selectedCandidate.source.id;
-      updateState.releaseUrl = selectedCandidate.rel.html_url || `https://github.com/${UPDATE_REPO}/releases`;
+      updateState.releaseUrl = selectedCandidate.rel.html_url || (selectedCandidate.source.id === 'gitee'
+        ? `https://gitee.com/${GITEE_REPO}/releases`
+        : `https://github.com/${UPDATE_REPO}/releases`);
       updateState.notes = latestCandidate.notes;
       updateState.dmgUrl = packageCandidate ? packageCandidate.dmgUrl : null;
       updateState.dmgSize = packageCandidate ? packageCandidate.dmgSize : 0;
@@ -1106,7 +1112,7 @@ function downloadUpdateInternal() {
     expectedSize: updateState.dmgSize,
   });
   if (!expectSha) {
-    // 更新源只有 GitHub，安装包必须带可信哈希（asset.digest 或 notes 里的逐文件哈希）。
+    // Gitee 资产没有 asset.digest，哈希来自 Release notes 里的逐文件 SHA-256。
     const error = new Error('发布未提供可信的 SHA-256，已停止更新');
     updateState.status = 'error';
     updateState.error = error.message;

@@ -14,6 +14,8 @@ CodeBuddy support targets its **Electron agent window**, not the VS Code editor 
 
 > [!NOTE]
 > This project continues [babygoton/WorkDaddy](https://github.com/babygoton/WorkDaddy). The original repository has been deleted; maintenance, auto-updates, and release packages now live at [Ghost64847/WorkDaddy](https://github.com/Ghost64847/WorkDaddy).
+>
+> Gitee mirror: [gitee.com/Ghost47/WorkDaddy](https://gitee.com/Ghost47/WorkDaddy) (source and releases are mirrored; updates fall back automatically when GitHub is unavailable).
 
 ---
 

@@ -620,10 +620,13 @@ test('Windows installer writes through the console API for PowerShell 5.1 compat
   assert.doesNotMatch(entry, /\bWrite-Host\b/);
 });
 
-test('update source points at the published repository', () => {
+test('update source points at the published repositories and keeps a Gitee fallback', () => {
   const daemon = read('daemon.js');
   const iss = read(path.join('win', 'workdaddy.iss'));
   assert.match(daemon, /const UPDATE_REPO = process\.env\.WBSWITCH_UPDATE_REPO \|\| 'Ghost64847\/WorkDaddy';/);
+  assert.match(daemon, /const GITEE_REPO = process\.env\.WBSWITCH_GITEE_REPO \|\| 'Ghost47\/WorkDaddy';/);
+  assert.match(daemon, /id: 'gitee'.*gitee\.com\/api\/v5\/repos/);
+  assert.match(daemon, /id: 'gitee'.*gitee\.com\/\$\{GITEE_REPO\}\/releases\/download/);
   assert.match(iss, /AppUpdatesURL=https:\/\/github\.com\/Ghost64847\/WorkDaddy\/releases/);
 });
 

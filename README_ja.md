@@ -14,6 +14,8 @@ CodeBuddy への対応は、VS Code のエディターのモードではなく�
 
 > [!NOTE]
 > 本プロジェクトは [babygoton/WorkDaddy](https://github.com/babygoton/WorkDaddy) の後継です。元のリポジトリは削除済みで、今後のメンテナンス・自動更新・インストーラーの配布は [Ghost64847/WorkDaddy](https://github.com/Ghost64847/WorkDaddy) に移行しました。
+>
+> Gitee ミラー：[gitee.com/Ghost47/WorkDaddy](https://gitee.com/Ghost47/WorkDaddy)（ソースと Release を同期。GitHub に接続できない場合は自動的にフォールバックします）。
 
 ---
 

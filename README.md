@@ -14,6 +14,8 @@ CodeBuddy 支持范围为 **Electron 智能体窗口**，不包含 VS Code 编�
 
 > [!NOTE]
 > 本项目是 [babygoton/WorkDaddy](https://github.com/babygoton/WorkDaddy) 的延续。原作者仓库已被删除，后续维护、自动更新与安装包发布统一迁移到 [Ghost64847/WorkDaddy](https://github.com/Ghost64847/WorkDaddy)。
+>
+> Gitee 镜像：[gitee.com/Ghost47/WorkDaddy](https://gitee.com/Ghost47/WorkDaddy)（源码与 Release 同步，GitHub 不可用时自动降级）。
 
 ---
 
