@@ -558,6 +558,7 @@ const primaryAccountStore = createPrimaryAccountStore(DATA_DIR, (uid) => fs.exis
 // 1.2.98：macOS CN 启动器排除 CodeDaddy 的 9224 端口，避免 WorkDaddy 连错 CDP 后不注入。
 // 1.2.99：CodeDaddy 会话同步支持 5.x 原生 projects 正文，并修复原生调试连接并发关闭。
 // 1.2.100：面板高度上限避开 WorkBuddy 顶部 64px 拖拽区，并增加「恢复默认高度」入口。
+// SemVer 2.0.0：PATCH 只放修复；兼容新增功能用 MINOR（下一个功能版本为 1.3.0）。
 const DAEMON_VERSION = '1.2.100';
 const DAEMON_BUILD_ID = 'release-1.2.100-panel-resize-fix';
 const usageReporter = createUsageReporter({ profile: PROFILE.id, version: DAEMON_VERSION });
