@@ -2644,7 +2644,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '设置读取失败，请重新打开面板': 'Could not read settings. Reopen the panel',
     '设置保存失败，请重试': 'Could not save settings. Try again',
     '语言': 'Language', '中文': 'Chinese', '英语': 'English', 'English': 'English', '跟随系统': 'Follow system', '设置语言': 'Language', '首次打开时自动跟随系统语言；未匹配时使用英语。': 'The first launch follows your system language. English is used when no match is found.', '语言设置已更新': 'Language updated',
-    'CodeBuddy 暂不支持毛玻璃主题': 'Frosted glass theme is not yet supported in CodeBuddy', '默认': 'Default', 'WorkDaddy 主题': 'WorkDaddy theme', '毛玻璃': 'Frosted glass', '护眼绿': 'Eye-care green', '赛博紫': 'Cyber purple', '主题外观': 'Theme appearance', '壁纸': 'Wallpaper', '头像': 'Avatar', '自定义壁纸': 'Custom wallpaper', '背景蒙版': 'Background overlay', '背景毛玻璃': 'Background blur', '恢复默认': 'Restore default', '恢复官方头像': 'Restore official avatar', '调整面板高度': 'Resize panel', '拖动调整面板高度，双击恢复默认': 'Drag to resize the panel; double-click to restore the default',
+    'CodeBuddy 暂不支持毛玻璃主题': 'Frosted glass theme is not yet supported in CodeBuddy', '默认': 'Default', 'WorkDaddy 主题': 'WorkDaddy theme', '毛玻璃': 'Frosted glass', '护眼绿': 'Eye-care green', '赛博紫': 'Cyber purple', '主题外观': 'Theme appearance', '壁纸': 'Wallpaper', '头像': 'Avatar', '自定义壁纸': 'Custom wallpaper', '背景蒙版': 'Background overlay', '背景毛玻璃': 'Background blur', '恢复默认': 'Restore default', '恢复官方头像': 'Restore official avatar', '调整面板高度': 'Resize panel', '拖动调整面板高度，双击恢复默认': 'Drag to resize the panel; double-click to restore the default', '面板高度': 'Panel height', '拖动面板顶部边缘可调整高度。': 'Drag the top edge of the panel to resize it.',
     '加载中…': 'Loading…', '读取中…': 'Reading…', '正在读取设置…': 'Reading settings…', '查询中…': 'Checking…', '暂无快捷短语': 'No quick phrases', '暂无快捷短语，点击「+ 新增」添加': 'No quick phrases. Click “+ Add” to create one.', '当前还未添加模型': 'No models added yet', '还没有模型备份': 'No model backups yet', '当前筛选下没有会话': 'No sessions match the current filter', '暂无进行中的会话': 'No active sessions', '暂无官方壁纸': 'No built-in wallpapers', '还没有自定义壁纸，先上传一张': 'No custom wallpapers yet. Upload one to start.', '壁纸加载中…': 'Loading wallpapers…', '壁纸加载失败（daemon 不可达）': 'Wallpaper loading failed (daemon unavailable)',
     '发送失败: ': 'Send failed: ', '发送失败': 'Send failed', '打开面板失败: ': 'Could not open panel: ', '设置失败: ': 'Settings failed: ', '设置失败': 'Settings failed', '请求失败': 'Request failed', '操作失败': 'Operation failed', '读取文件失败': 'Could not read file', '复制失败': 'Copy failed', '复制失败: ': 'Copy failed: ', '删除失败: ': 'Delete failed: ', '删除失败': 'Delete failed', '切换失败: ': 'Switch failed: ', '应用主题失败: ': 'Could not apply theme: ', '蒙版设置失败: ': 'Overlay setting failed: ', '毛玻璃设置失败: ': 'Blur setting failed: ', '诊断设置保存失败: ': 'Could not save diagnostics setting: ', '无法连接本地服务: ': 'Cannot connect to local service: ', '请确认守护进程已运行': 'Make sure the daemon is running',
     '执行中': 'Running', '已停用': 'Disabled', '示例': 'Examples', '手动触发': 'Manual trigger', '等待触发': 'Waiting for trigger', '上次已完成': 'Last completed', '上次失败': 'Last failed', '上次已停止': 'Last stopped', '停止本次执行': 'Stop this run', '手动任务无需自动触发': 'Manual tasks do not need automatic triggers', '启用自动触发': 'Enable automatic triggers', '成长计划连续活跃天数': 'Consecutive active days in Growth Plan', '活跃天数读取失败': 'Unable to read active days', '正在读取活跃天数': 'Loading active days', '活跃 ': 'Active ', '此任务由事件或定时自动触发，无需手动运行': 'This task runs automatically on its event or schedule', '当前客户端不支持成长活跃查询': 'Growth activity is unavailable in this client',
@@ -7690,7 +7690,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     var PANEL_DEFAULT_HEIGHT = 650;
     var PANEL_MIN_HEIGHT = 360;
     var panelHeightKey = 'workdaddy.panel-height.' + PROFILE_ID;
-    function panelMaxHeight() { return Math.max(PANEL_MIN_HEIGHT, window.innerHeight - 24); }
+    function panelMaxHeight() { return Math.max(PANEL_MIN_HEIGHT, window.innerHeight - 110); }
     function storedPanelHeight() {
       try { return Number(localStorage.getItem(panelHeightKey)) || 0; } catch (_) { return 0; }
     }
@@ -7698,14 +7698,18 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       if (!panel) return 0;
       var next = Math.round(Math.max(PANEL_MIN_HEIGHT, Math.min(panelMaxHeight(), Number(height) || 0)));
       panel.style.height = next + 'px';
-      panel.style.maxHeight = 'calc(100vh - 24px)';
+      panel.style.maxHeight = 'calc(100vh - 110px)';
       var resizeHandle = panel.querySelector('.wbs-resize-handle');
       if (resizeHandle) {
         resizeHandle.setAttribute('aria-valuenow', String(next));
         resizeHandle.setAttribute('aria-valuemax', String(Math.round(panelMaxHeight())));
       }
-      if (persist) { try { localStorage.setItem(panelHeightKey, String(next)); } catch (_) {} }
+      if (persist) { try { localStorage.setItem(panelHeightKey, String(next)); } catch (_) {} syncPanelSizeCard(); }
       return next;
+    }
+    function syncPanelSizeCard() {
+      var card = aboutPane && aboutPane.querySelector('#wbs-panel-size-card');
+      if (card) card.style.display = storedPanelHeight() ? '' : 'none';
     }
     function resetPanelHeight() {
       try { localStorage.removeItem(panelHeightKey); } catch (_) {}
@@ -7715,6 +7719,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         resizeHandle.setAttribute('aria-valuenow', String(PANEL_DEFAULT_HEIGHT));
         resizeHandle.setAttribute('aria-valuemax', String(Math.round(panelMaxHeight())));
       }
+      syncPanelSizeCard();
     }
     function setupPanelResize() {
       if (!panel) return;
@@ -12388,6 +12393,13 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
             '</div>' +
           '</div>' +
         '</div>' +
+        '<div class="wbs-pcard wbs-settings-card wbs-panel-size-card" id="wbs-panel-size-card" style="display:none">' +
+          '<div class="wbs-settings-row">' +
+            '<span class="wbs-pcard-title">面板高度</span>' +
+            '<button type="button" class="wbs-modal-btn" id="wbs-panel-size-reset">恢复默认</button>' +
+          '</div>' +
+          '<div class="wbs-pcard-sub">拖动面板顶部边缘可调整高度。</div>' +
+        '</div>' +
         (WBS_PLATFORM === 'win32' && WBS_PROFILE_IS_AI ?
           '<div class="wbs-pcard wbs-settings-card wbs-rendering-card">' +
             '<div class="wbs-settings-row"><label class="wbs-pcard-title" for="wbs-software-rendering">软件渲染（闪屏兼容）</label>' +
@@ -12483,6 +12495,9 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       wireTelemetrySettings();
       wireClientLaunchSettings();
       wireClientTempCleanup();
+      var panelSizeReset = aboutPane.querySelector('#wbs-panel-size-reset');
+      if (panelSizeReset) panelSizeReset.addEventListener('click', resetPanelHeight);
+      syncPanelSizeCard();
       acRenderMonitorLogModal();
       // 自动更新：检查 + 红点 + 更新卡片
       checkForUpdate();
@@ -19522,9 +19537,9 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     /* 面板：毛玻璃主题（半透明 + 模糊，背景图透出） */
     // 毛玻璃让官方按钮底色透明；面板内的选中态、开关和操作按钮仍需深色主题的对比色。
     'html[data-wbs-theme-id="nebula"] .wbs-panel,html[data-wbs-theme-id="nebula"] .wbs-modal,html[data-wbs-theme-id="nebula"] .wbs-account-note-popover,html[data-wbs-theme-id="nebula"] .wbs-status-popover,html[data-wbs-theme-id="nebula"] .wbs-credit-rotation-notice{--wb-button-primary-bg:var(--wb-palette-white-90);--wb-button-primary-fg:var(--wb-bg-primary)}',
-    '.wbs-panel{position:absolute;right:0;bottom:0;width:720px;max-width:94vw;height:650px;min-height:360px;max-height:calc(100vh - 110px);background:color-mix(in srgb,var(--wb-bg-popover,#fff) 72%,transparent);border:1px solid var(--wb-border-subtle,#f0f0f0);border-radius:18px;box-shadow:0 20px 60px rgba(0,0,0,.28);display:none;flex-direction:column;overflow:hidden;backdrop-filter:blur(28px) saturate(1.25);-webkit-backdrop-filter:blur(28px) saturate(1.25)}',
+    '.wbs-panel{position:absolute;right:0;bottom:0;width:720px;max-width:94vw;height:650px;min-height:360px;max-height:calc(100vh - 110px);background:color-mix(in srgb,var(--wb-bg-popover,#fff) 72%,transparent);border:1px solid var(--wb-border-subtle,#f0f0f0);border-radius:18px;box-shadow:0 20px 60px rgba(0,0,0,.28);display:none;flex-direction:column;overflow:hidden;backdrop-filter:blur(28px) saturate(1.25);-webkit-backdrop-filter:blur(28px) saturate(1.25);-webkit-app-region:no-drag}',
     '.wbs-panel.show{display:flex}',
-    '.wbs-resize-handle{position:absolute;top:0;left:14px;right:14px;z-index:6;height:10px;display:flex;align-items:flex-start;justify-content:center;padding-top:2px;border:0;background:transparent;cursor:ns-resize;touch-action:none;outline:none}',
+    '.wbs-resize-handle{position:absolute;top:0;left:14px;right:14px;z-index:6;height:10px;display:flex;align-items:flex-start;justify-content:center;padding-top:2px;border:0;background:transparent;cursor:ns-resize;touch-action:none;outline:none;-webkit-app-region:no-drag}',
     '.wbs-resize-handle::before{content:"";display:block;width:38px;height:3px;border-radius:999px;background:var(--wb-border-strong,#c8ccd2);opacity:0;transition:opacity .15s ease,background-color .15s ease}',
     '.wbs-resize-handle:hover::before,.wbs-resize-handle:focus-visible::before,.wbs-resize-handle.is-dragging::before{opacity:.72}',
     '.wbs-panel:hover .wbs-resize-handle::before{opacity:.32}',

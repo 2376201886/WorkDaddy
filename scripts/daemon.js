@@ -557,8 +557,9 @@ const primaryAccountStore = createPrimaryAccountStore(DATA_DIR, (uid) => fs.exis
 // 1.2.97：macOS 旧锁 PID 复用校验；CodeDaddy 原生调试连接用完即断，避免拖住 CodeBuddy 退出。
 // 1.2.98：macOS CN 启动器排除 CodeDaddy 的 9224 端口，避免 WorkDaddy 连错 CDP 后不注入。
 // 1.2.99：CodeDaddy 会话同步支持 5.x 原生 projects 正文，并修复原生调试连接并发关闭。
-const DAEMON_VERSION = '1.2.99';
-const DAEMON_BUILD_ID = 'release-1.2.99-codedaddy-native-sync';
+// 1.2.100：面板高度上限避开 WorkBuddy 顶部 64px 拖拽区，并增加「恢复默认高度」入口。
+const DAEMON_VERSION = '1.2.100';
+const DAEMON_BUILD_ID = 'release-1.2.100-panel-resize-fix';
 const usageReporter = createUsageReporter({ profile: PROFILE.id, version: DAEMON_VERSION });
 configureAutomationRuntime({version: DAEMON_VERSION, profileId: PROFILE.id, platform: process.platform});
 const automationDiscovery = createAutomationDiscovery({
