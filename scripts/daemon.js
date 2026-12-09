@@ -250,7 +250,7 @@ const { runCompletionReport, probeAccountCompletion } = require('./completion-re
 const { createPrimaryAccountStore } = require('./primary-account.js');
 const PROFILE = getProfile();
 const DATA_DIR = defaultDataDir();
-const codeBuddyFiles = PROFILE.kind === 'codebuddy' ? createCodeBuddyFiles({root: PROFILE.historyRoot, sync:sessionSync, resolveAccountUid: uid => assertSessionAccountIdentity(uid)}) : null;
+const codeBuddyFiles = PROFILE.kind === 'codebuddy' ? createCodeBuddyFiles({root: PROFILE.historyRoot, nativeRoot: PROFILE.dataRoot, sync:sessionSync, resolveAccountUid: uid => assertSessionAccountIdentity(uid)}) : null;
 if (codeBuddyFiles) sessionSync = codeBuddyFiles.sync;
 
 // CN and international CodeBuddy share the history tree, but their WorkDaddy
@@ -550,8 +550,9 @@ const primaryAccountStore = createPrimaryAccountStore(DATA_DIR, (uid) => fs.exis
 // 1.2.85：成长计划连续登录奖励支持在面板内直接领取到对应账号。
 // 1.2.91：更新源切换为 Ghost64847/WorkDaddy，面板与安装包的仓库链接同步。
 // 1.2.92：关于页 GitHub / 问题反馈改由 daemon 调用系统浏览器打开（渲染进程拦截 target=_blank）。
-const DAEMON_VERSION = '1.2.92';
-const DAEMON_BUILD_ID = 'release-1.2.92-update-source-ci-auth-fix';
+// 1.2.93：CodeDaddy 5.x 会话大小改按原生 projects 转录统计；README 移除社区支持并更新 Star History。
+const DAEMON_VERSION = '1.2.93';
+const DAEMON_BUILD_ID = 'release-1.2.93-codebuddy-native-session-size';
 const usageReporter = createUsageReporter({ profile: PROFILE.id, version: DAEMON_VERSION });
 configureAutomationRuntime({version: DAEMON_VERSION, profileId: PROFILE.id, platform: process.platform});
 const automationDiscovery = createAutomationDiscovery({

@@ -9,8 +9,9 @@ const validId = value => typeof value === 'string' && /^[A-Za-z0-9_-]{1,200}$/.t
 // CodeBuddy's extension owns per-account history trees. Expose their files in
 // the existing archive/snapshot vocabulary so panel and sync transactions stay
 // shared; never synthesize an empty WorkBuddy transcript for a native session.
-function createCodeBuddyFiles({root, sync, resolveAccountUid = uid => uid}) {
+function createCodeBuddyFiles({root, sync, nativeRoot: nativeDataRoot = '', resolveAccountUid = uid => uid}) {
   const rows = new Map();
+  nativeDataRoot = nativeDataRoot ? path.resolve(nativeDataRoot) : '';
   function parseIndex(text) {
     try { return JSON.parse(text); } catch (_) { throw Error('CodeBuddy 会话索引格式不兼容'); }
   }
@@ -118,6 +119,58 @@ function createCodeBuddyFiles({root, sync, resolveAccountUid = uid => uid}) {
     }
     for(const [,relative] of bases(id))await visit(relative);
     return {totalBytes,fingerprint:hash(JSON.stringify(markers))};
+  }
+  // CodeBuddy 5.x moved the live transcript out of the extension history tree
+  // into <dataRoot>/projects/<workspace>/<id>.jsonl (+ <id>/tool-results).
+  // Count those native files for the session list; without this every 5.x
+  // conversation reports 0 B even though the transcript has content.
+  function nativeProjectIndex() {
+    const index=new Map();
+    if(!nativeDataRoot)return index;
+    function add(id,file) {
+      if(!validId(id))return;
+      const list=index.get(id)||[];list.push(file);index.set(id,list);
+    }
+    let projects=[];
+    try {projects=fs.readdirSync(path.join(nativeDataRoot,'projects'),{withFileTypes:true});}
+    catch(_) {return index;}
+    for(const entry of projects) {
+      if(entry.isSymbolicLink())continue;
+      const project=path.join(nativeDataRoot,'projects',entry.name);
+      if(entry.isFile()) {
+        const match=/^([A-Za-z0-9_-]{1,200})\.jsonl$/.exec(entry.name);
+        if(match)add(match[1],project);
+        continue;
+      }
+      if(!entry.isDirectory())continue;
+      let children=[];
+      try {children=fs.readdirSync(project,{withFileTypes:true});}
+      catch(_) {continue;}
+      for(const child of children) {
+        if(child.isSymbolicLink())continue;
+        const match=/^([A-Za-z0-9_-]{1,200})(?:\.jsonl)?$/.exec(child.name);
+        if(!match || (child.name!==match[1] && child.name!==match[1]+'.jsonl'))continue;
+        add(match[1],path.join(project,child.name));
+      }
+    }
+    return index;
+  }
+  async function nativeSessionSize(files) {
+    let totalBytes=0;
+    async function visit(file) {
+      let stat;
+      try {stat=await fs.promises.lstat(file);}catch(error){if(error.code==='ENOENT')return;throw error;}
+      if(stat.isSymbolicLink())throw Error('会话目录包含符号链接');
+      if(stat.isDirectory()) {
+        for(const name of (await fs.promises.readdir(file)).sort()) {
+          if(name.startsWith('.') || /\.(?:lock|tmp|bak)$/.test(name))continue;
+          await visit(path.join(file,name));
+        }
+      } else if(stat.isFile())totalBytes+=stat.size;
+      else throw Error('不支持的会话文件类型');
+    }
+    for(const file of files)await visit(file);
+    return totalBytes;
   }
   // CodeDaddy keeps each conversation's request log inside the owning account's
   // history tree. Statistics read that tree instead of the live session
@@ -303,7 +356,21 @@ function createCodeBuddyFiles({root, sync, resolveAccountUid = uid => uid}) {
   function remove(id) {removeIndex(id);let count=0;for(const [,relative] of bases(id)){const file=safe(relative);if(fs.existsSync(file)){fs.rmSync(file,{recursive:true});count++;}}return count;}
   return {register,collect,tokenOptions,restore,remove,snapshot,publish,commit,deleteSessions,
     sync:{...sync,readSnapshot:snapshot,readSnapshotAsync:async(...args)=>snapshot(...args),
-      readSessionSizes:async(_root,ids)=>{const result=new Map();for(const id of ids){try{result.set(id,(await fileMarkers(id)).totalBytes);}catch{result.set(id,null);}}return result;},
+      readSessionSizes:async(_root,ids)=>{
+        const result=new Map(),native=nativeProjectIndex();
+        for(const id of ids){
+          let total=0,known=false;
+          try {total+=(await fileMarkers(id)).totalBytes;known=true;}
+          catch(_) {}
+          const nativeFiles=native.get(String(id))||[];
+          if(nativeFiles.length) {
+            try {total+=await nativeSessionSize(nativeFiles);known=true;}
+            catch(_) {known=false;}
+          }
+          result.set(id,known?total:null);
+        }
+        return result;
+      },
       readSessionFingerprintAsync:async(_root,id)=>(await fileMarkers(id)).fingerprint,
       readSessionQuickFingerprintAsync:async(_root,id)=>(await fileMarkers(id)).fingerprint,
     },
