@@ -200,7 +200,7 @@ test('privacy documentation distinguishes local data from required remote servic
   assert.match(readme, /发送错误诊断/);
   assert.doesNotMatch(readme, /WORKDADDY_DIAGNOSTIC_LOGS/);
   assert.match(readme, /本地脱敏渲染器日志/);
-  assert.match(readme, /GitHub Releases/);
+  assert.match(readme, /GitHub \/ Gitee Releases/);
   assert.match(readme, /WorkBuddy 官方 API/);
   assert.doesNotMatch(readme, /内置导入密钥/);
   assert.match(readme, /每次导出随机 salt/);
