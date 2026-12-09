@@ -33,7 +33,7 @@ const net = require('net');
 const { inspectPersona, copyPersona, readPersonaSettings, listPersonaSources, configurePersona, dismissPersonaNotice, syncSharedPersonaForSwitch } = require('./persona.js');
 let sessionSync = require('./session-sync.js');
 const { createSessionPinSync, readPinsInRenderer, applyPinsInRenderer } = require('./session-pin-sync');
-const {createCodeBuddyFiles} = require('./codebuddy-files.js');
+const {createCodeBuddyFiles, findNativeTranscripts} = require('./codebuddy-files.js');
 const { createAccountCreditCache } = require('./account-credit-cache.js');
 const { spawn, spawnSync, execFile } = require('child_process');
 const { createWallpaperRotation, updateWallpaperInRenderer, pickWallpaperDirectory } = require('./wallpaper-rotation');
@@ -182,7 +182,7 @@ const { readWorkBuddyTarget } = require('./workbuddy-target.js');
 const { BINDING, createRendererApiBridge, rendererBridgeSource } = require('./renderer-api-bridge.js');
 const { createCodeBuddyNative } = require('./codebuddy-native.js');
 const { recoverNativeSession } = require('./codebuddy-native-recovery.js');
-const { createCodeBuddySessionStore } = require('./codebuddy-session-store.js');
+const { createCodeBuddySessionStore, readConversationStatuses, listRecentConversations } = require('./codebuddy-session-store.js');
 const { classifyTarget, looksLikeWbFamilyTarget, isTargetForProfile, selectPageTarget, selectIdeTargets } = require('./cdp-targets.js');
 const { createSessionDb, normalizeSessionIdBatch, parameterCount } = require('./session-db.js');
 const { createDirtyIndex } = require('./session-dirty.js');
@@ -556,8 +556,9 @@ const primaryAccountStore = createPrimaryAccountStore(DATA_DIR, (uid) => fs.exis
 // 1.2.96：Windows 发布补齐 CodeDaddy CN / CodeDaddy 的 Setup.exe 与 Portable ZIP。
 // 1.2.97：macOS 旧锁 PID 复用校验；CodeDaddy 原生调试连接用完即断，避免拖住 CodeBuddy 退出。
 // 1.2.98：macOS CN 启动器排除 CodeDaddy 的 9224 端口，避免 WorkDaddy 连错 CDP 后不注入。
-const DAEMON_VERSION = '1.2.98';
-const DAEMON_BUILD_ID = 'release-1.2.98-macos-cdp-port-filter';
+// 1.2.99：CodeDaddy 会话同步支持 5.x 原生 projects 正文，并修复原生调试连接并发关闭。
+const DAEMON_VERSION = '1.2.99';
+const DAEMON_BUILD_ID = 'release-1.2.99-codedaddy-native-sync';
 const usageReporter = createUsageReporter({ profile: PROFILE.id, version: DAEMON_VERSION });
 configureAutomationRuntime({version: DAEMON_VERSION, profileId: PROFILE.id, platform: process.platform});
 const automationDiscovery = createAutomationDiscovery({
@@ -3935,8 +3936,23 @@ function isIgnorableAutomationSyncFailure(job) {
 }
 async function assertSessionSyncIdle(sessionIds = []) {
   if (PROFILE.kind === 'codebuddy') {
-    const sessions=(await codeBuddyNative.sessionItems()).map(item=>JSON.parse(item.value));
-    if(sessions.some(s=>(!sessionIds.length || sessionIds.includes(s.conversationId)) && ['Working','Planning'].includes(s.status))) throw new Error('当前账号有会话仍在运行，请等待完成或停止后再同步');
+    // The conversations table is authoritative and shared by every worker.
+    // Reading it directly avoids reopening the inspector socket for each
+    // session copy, and avoids the concurrent-close race that used to abort
+    // most copies with "CodeBuddy 主进程连接已关闭".
+    let sessions;
+    try {
+      sessions = readConversationStatuses(PROFILE.sessionDb, sessionIds);
+    } catch (_) {
+      sessions = (await codeBuddyNative.sessionItems()).map(item => JSON.parse(item.value));
+      if (sessionIds.length) {
+        const wanted = new Set(sessionIds.map(id => String(id)));
+        sessions = sessions.filter(session => wanted.has(String(session.conversationId)));
+      }
+    }
+    if (sessions.some(session => ['Working', 'Planning'].includes(String(session.status || '')))) {
+      throw new Error('当前账号有会话仍在运行，请等待完成或停止后再同步');
+    }
     return;
   }
   if (PROFILE.kind !== 'workbuddy') return;
@@ -6821,7 +6837,7 @@ function startAutoCopyJob(sourceUid, targetUid, plan, labels) {
         } catch (e) {
           recoverOpenSessionTarget(src);
           const errorText = String(e.message || e).slice(0, 240);
-          if (['会话消息文件没有消息，未同步', '会话消息文件为空，未同步'].includes(errorText)) {
+          if (['会话消息文件没有消息，未同步', '会话消息文件为空，未同步', '双方会话消息文件均缺失，未同步'].includes(errorText)) {
             // Empty metadata-only sessions are normal transient WorkBuddy
             // rows (for example a newly opened draft), not sync failures.
             if (typeof getSessionDirtyIndex === 'function' && typeof clearSessionDirty === 'function') {
@@ -8113,6 +8129,107 @@ function currentAccount() {
     };
   } catch (_) {
     return null;
+  }
+}
+
+// CodeBuddy 5.x records model rate-limit errors inside the native conversation
+// transcript (providerData.error.code 6004), which the workbench renderer cannot
+// observe because the chat runs in a separate vscode-webview iframe. Read a
+// bounded tail of recently active transcripts so the shared model-limit badge
+// also works for CodeDaddy, without scraping logs or fabricating quota states.
+const CODEBUDDY_LIMIT_RECENT_MS = 2 * 3600 * 1000;
+const CODEBUDDY_LIMIT_TAIL_BYTES = 1024 * 1024;
+const codeBuddyLimitFileCache = new Map();
+let codeBuddyLimitLastScanAt = 0;
+let codeBuddyLimitScanning = false;
+
+function parseCodeBuddyResetAt(message) {
+  const match = /(?:将在|will reset at|resets at)\s*(\d{4})-(\d{2})-(\d{2})\s+(\d{2}):(\d{2}):(\d{2})\s*UTC([+-])(\d{1,2})(?::?(\d{2}))?/i.exec(String(message || ''));
+  if (!match) return null;
+  const utc = Date.UTC(+match[1], +match[2] - 1, +match[3], +match[4], +match[5], +match[6]);
+  const offsetMinutes = (match[7] === '-' ? -1 : 1) * ((+match[8]) * 60 + Number(match[9] || 0));
+  const resetAt = utc - offsetMinutes * 60000;
+  return Number.isFinite(resetAt) && resetAt > 0 ? resetAt : null;
+}
+
+function readCodeBuddyRateLimitTail(file) {
+  let stat;
+  try { stat = fs.statSync(file); } catch (_) { return []; }
+  if (!stat.isFile() || stat.size <= 0) return [];
+  const cached = codeBuddyLimitFileCache.get(file);
+  if (cached && cached.size === stat.size && cached.mtimeMs === stat.mtimeMs) return [];
+  const start = Math.max(0, stat.size - CODEBUDDY_LIMIT_TAIL_BYTES);
+  let text;
+  try {
+    const fd = fs.openSync(file, 'r');
+    try {
+      const buffer = Buffer.alloc(stat.size - start);
+      fs.readSync(fd, buffer, 0, buffer.length, start);
+      text = buffer.toString('utf8');
+    } finally { fs.closeSync(fd); }
+  } catch (_) { return []; }
+  const lines = text.split('\n');
+  if (start > 0) lines.shift();
+  const models = new Map();
+  const errors = [];
+  for (const line of lines) {
+    if (!line.trim()) continue;
+    let record;
+    try { record = JSON.parse(line); } catch (_) { continue; }
+    const provider = record && record.providerData;
+    if (!provider || typeof provider !== 'object') continue;
+    const requestId = String(provider.conversationRequestId || '');
+    if (provider.model && requestId) models.set(requestId, String(provider.model));
+    const error = provider.error;
+    if (!error || typeof error !== 'object' || Number(error.code) !== 6004) continue;
+    const observedAt = Number(record.timestamp) || 0;
+    if (!observedAt) continue;
+    const model = models.get(requestId) || String(provider.model || '');
+    if (!model) continue;
+    const resetAt = parseCodeBuddyResetAt(error.message);
+    if (!resetAt) continue;
+    errors.push({ model, resetAt, observedAt });
+  }
+  codeBuddyLimitFileCache.set(file, { size: stat.size, mtimeMs: stat.mtimeMs });
+  if (codeBuddyLimitFileCache.size > 200) {
+    for (const key of codeBuddyLimitFileCache.keys()) {
+      codeBuddyLimitFileCache.delete(key);
+      if (codeBuddyLimitFileCache.size <= 160) break;
+    }
+  }
+  return errors;
+}
+
+async function scanCodeBuddyModelLimits(options = {}) {
+  if (PROFILE.kind !== 'codebuddy' || !codeBuddyFiles) return;
+  if (codeBuddyLimitScanning) return;
+  const now = Date.now();
+  if (!options.force && now - codeBuddyLimitLastScanAt < 30000) return;
+  const account = currentAccount();
+  const uid = String(account && account.uid || '').trim();
+  if (!uid) return;
+  codeBuddyLimitScanning = true;
+  codeBuddyLimitLastScanAt = now;
+  try {
+    const rows = listRecentConversations(PROFILE.sessionDb, uid, 0, 10);
+    for (const row of rows) {
+      for (const file of findNativeTranscripts(PROFILE.dataRoot, row.id)) {
+        for (const item of readCodeBuddyRateLimitTail(file)) {
+          if (item.resetAt <= now || item.observedAt < now - CODEBUDDY_LIMIT_RECENT_MS) continue;
+          try {
+            if (await CREDIT_USAGE_STORE.hasModelRateLimitElsewhere({ uid, modelId: item.model, resetAt: item.resetAt, reasonCode: 6004, now })) continue;
+            await CREDIT_USAGE_STORE.saveModelRateLimit({
+              uid, modelId: item.model, modelName: item.model, resetAt: item.resetAt,
+              observedAt: item.observedAt, source: 'codebuddy-transcript', reasonCode: 6004,
+            });
+            log('[model-rate-limit] 已从 CodeBuddy 会话记录识别到模型限流: ' + item.model);
+          } catch (_) {}
+        }
+      }
+    }
+  } catch (_) {
+  } finally {
+    codeBuddyLimitScanning = false;
   }
 }
 
@@ -14019,6 +14136,14 @@ function runAutomationSchedules() {
 runAutomationSchedules();
 const automationScheduleTimer = setInterval(runAutomationSchedules, 1000);
 automationScheduleTimer.unref && automationScheduleTimer.unref();
+// CodeDaddy 的聊天界面在 webview iframe 内，渲染进程观察不到限流错误；
+// 定时读取当前账号最近会话的原生转录尾部，把 6004 频率限制补进模型限制面板。
+if (PROFILE.kind === 'codebuddy') {
+  const codeBuddyLimitTimer = setInterval(() => { scanCodeBuddyModelLimits().catch(() => {}); }, 60000);
+  if (codeBuddyLimitTimer.unref) codeBuddyLimitTimer.unref();
+  const codeBuddyLimitInitial = setTimeout(() => { scanCodeBuddyModelLimits({ force: true }).catch(() => {}); }, 6000);
+  if (codeBuddyLimitInitial.unref) codeBuddyLimitInitial.unref();
+}
 // 自动更新：启动时检查一次（延迟 8s 等网络就绪），之后每 6 小时一次
 if (!IS_PORTABLE_WIN) {
   setTimeout(() => { checkUpdate(true).catch(() => {}); }, 8000);

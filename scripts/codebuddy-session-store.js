@@ -77,4 +77,38 @@ function createCodeBuddySessionStore({readItems, writeChanges}) {
     },
   };
 }
-module.exports={createCodeBuddySessionStore,sessionRow};
+// Read-only status lookup for the copy pipeline. Going through the in-memory
+// adapter would rebuild the whole catalog through the native inspector for
+// every worker; the conversations table already carries the authoritative
+// status, so account switching and auto-copy can stay off the debug socket.
+function readConversationStatuses(dbPath, ids = []) {
+  const { DatabaseSync } = require('node:sqlite');
+  const wanted = Array.from(new Set((Array.isArray(ids) ? ids : []).map(value => String(value || '').trim()).filter(Boolean)));
+  const db = new DatabaseSync(dbPath, { readOnly: true });
+  try {
+    const sql = wanted.length
+      ? 'SELECT id, status FROM conversations WHERE deleted_at IS NULL AND id IN (' + wanted.map(() => '?').join(',') + ')'
+      : 'SELECT id, status FROM conversations WHERE deleted_at IS NULL';
+    return db.prepare(sql).all(...wanted).map(row => ({ id: String(row.id), status: String(row.status || '') }));
+  } finally {
+    db.close();
+  }
+}
+
+function listRecentConversations(dbPath, uid, since, limit = 10) {
+  const { DatabaseSync } = require('node:sqlite');
+  const owner = String(uid || '').trim();
+  if (!owner) return [];
+  const cutoff = Number(since) || 0;
+  const count = Math.max(1, Math.min(50, Number(limit) || 10));
+  const db = new DatabaseSync(dbPath, { readOnly: true });
+  try {
+    return db.prepare(
+      'SELECT id, COALESCE(last_message_at, 0) AS last_message_at FROM conversations WHERE user_id = ? AND deleted_at IS NULL AND COALESCE(last_message_at, 0) >= ? ORDER BY last_message_at DESC LIMIT ?'
+    ).all(owner, cutoff, count).map(row => ({ id: String(row.id), lastMessageAt: Number(row.last_message_at) || 0 }));
+  } finally {
+    db.close();
+  }
+}
+
+module.exports={createCodeBuddySessionStore,sessionRow,readConversationStatuses,listRecentConversations};

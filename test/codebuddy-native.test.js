@@ -5,10 +5,33 @@ const {replaceNativeSession}=require('../scripts/codebuddy-native.js');
 const original={account:{uid:'old'},auth:{accessToken:'fixture-old'}};
 const next={account:{uid:'new'},auth:{accessToken:'fixture-new'}};
 function service(){const events=[];return {events,currentSession:original,initialized:Promise.resolve(),storeSession:async function(s){events.push('store:'+s.account.uid);},_onDidChangeSession:{fire:s=>events.push('notify:'+s.account.uid)},scheduleRefresh:()=>events.push('schedule')};}
-test('native auth calls release the inspector socket after each operation',()=>{
+test('native operations share the inspector socket and release it only after the last one', async () => {
+  const { createNativeLease } = require('../scripts/codebuddy-native');
+  let closes = 0;
+  const lease = createNativeLease({ close: () => { closes++; }, idleMs: 5 });
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const first = lease.run(async () => { await gate; });
+  const second = lease.run(async () => {});
+  await second;
+  assert.equal(closes, 0, 'a finishing worker must not close the socket under another worker');
+  release();
+  await first;
+  assert.equal(closes, 0, 'the idle close is delayed so queued work can reuse the socket');
+  await new Promise(resolve => setTimeout(resolve, 30));
+  assert.equal(closes, 1);
+  lease.run(async () => {});
+  await new Promise(resolve => setTimeout(resolve, 0));
+  lease.closeNow();
+  await new Promise(resolve => setTimeout(resolve, 15));
+  assert.equal(closes, 2, 'closeNow must cancel the delayed close and close exactly once');
+});
+
+test('native call paths never close the socket from inside a single operation', () => {
   const source=require('node:fs').readFileSync(require('node:path').join(__dirname,'..','scripts','codebuddy-native.js'),'utf8');
   const block=source.slice(source.indexOf('async function call('),source.indexOf('async function callSession('));
-  assert.match(block,/finally \{[\s\S]*close\(\)/);
+  assert.match(block,/lease\.run\(/);
+  assert.doesNotMatch(block,/close\(\)/);
 });
 
 test('native switch persists, publishes and schedules without quitting or relaunching',async()=>{

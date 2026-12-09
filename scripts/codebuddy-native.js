@@ -339,9 +339,44 @@ async function writeNativeSessionsV2(changes) {
   });
 }
 
+// A single inspector socket is shared by every native operation. Closing it
+// after each individual call made concurrent session workers reject each
+// other with "CodeBuddy 主进程连接已关闭" (the 4-worker auto-copy path lost
+// 34/35 sessions). Keep the socket only while operations are in flight, then
+// release it shortly after the last one so a normal Quit is never held open.
+function createNativeLease({close, idleMs = 1200}) {
+  let active = 0, timer = null;
+  function cancel() {
+    if (timer) { clearTimeout(timer); timer = null; }
+  }
+  function schedule() {
+    cancel();
+    if (active) return;
+    timer = setTimeout(() => {
+      timer = null;
+      if (!active) close();
+    }, idleMs);
+    if (timer.unref) timer.unref();
+  }
+  return {
+    run(task) {
+      active++;
+      cancel();
+      return Promise.resolve().then(task).finally(() => {
+        active--;
+        if (!active) schedule();
+      });
+    },
+    get active() { return active; },
+    cancel,
+    closeNow() { cancel(); close(); },
+  };
+}
+
 function createCodeBuddyNative({profile,WebSocketCtor}) {
   let ws, service, sessionService, sessionKind, sessionConnecting, connecting, pauseListener, serial=0;
   const pending=new Map();
+  let lease = null;
   function send(method,params={}) {
     return new Promise((resolve,reject)=>{
       if(!ws || ws.readyState!==1) return reject(new Error('CodeBuddy 主进程尚未连接'));
@@ -352,10 +387,12 @@ function createCodeBuddyNative({profile,WebSocketCtor}) {
     });
   }
   function close() {
+    if (lease) lease.cancel();
     const old=ws; ws=null; service=null; sessionService=null; sessionKind=null;
     for(const p of pending.values()){clearTimeout(p.timer);p.reject(new Error('CodeBuddy 主进程连接已关闭'));}
     pending.clear(); if(old) old.close();
   }
+  lease = createNativeLease({close, idleMs: 1200});
   async function connect() {
     if(ws?.readyState===1 && service) return;
     if(connecting) return connecting;
@@ -404,25 +441,21 @@ function createCodeBuddyNative({profile,WebSocketCtor}) {
     await sessionConnecting;
   }
   async function call(fn,args=[],kind='auth') {
-    try {
+    return lease.run(async () => {
       await connect();
       if (kind === 'sessions') await ensureSessionService();
       const result=await send('Runtime.callFunctionOn',{objectId:kind==='sessions'?sessionService:service,functionDeclaration:fn.toString(),arguments:args.map(value=>({value})),awaitPromise:true,returnByValue:true});
       // Never include exception descriptions: official errors can embed auth data.
       if(result.exceptionDetails) throw new Error('CodeBuddy 认证操作失败，原生服务未确认成功');
       return result.result?.value;
-    } finally {
-      // Do not leave an inspector WebSocket attached while the user is not
-      // switching accounts: it can keep the CodeBuddy main process alive and
-      // make a normal Quit hang until the app is force-quit. Reconnect lazily
-      // on the next account/session operation.
-      close();
-    }
+    });
   }
   async function callSession(fnV2, fnLegacy, args=[]) {
-    await connect();
-    await ensureSessionService();
-    return call(sessionKind === 'v2' ? fnV2 : fnLegacy, args, 'sessions');
+    return lease.run(async () => {
+      await connect();
+      await ensureSessionService();
+      return call(sessionKind === 'v2' ? fnV2 : fnLegacy, args, 'sessions');
+    });
   }
   return {
     connect,close,
@@ -434,4 +467,4 @@ function createCodeBuddyNative({profile,WebSocketCtor}) {
     logout:async()=>{await call(replaceNativeSession,[null]);return true;},
   };
 }
-module.exports={createCodeBuddyNative,detectSessionKind,findAuthService,findNativeService,findSessionService,readSessionItemsLegacy,readSessionItemsV2,replaceNativeSession,writeNativeSessions,writeNativeSessionsV2};
+module.exports={createCodeBuddyNative,createNativeLease,detectSessionKind,findAuthService,findNativeService,findSessionService,readSessionItemsLegacy,readSessionItemsV2,replaceNativeSession,writeNativeSessions,writeNativeSessionsV2};

@@ -1251,3 +1251,21 @@ test('#511 a title update reaches a clean third account through the planner', as
   await h.ctx.copySessionRecord(plan[0], 'two', { auto: true, lineageId: h.lineage });
   assert.equal(h.rows.get('c').custom_title, 'new name');
 });
+
+test('CodeDaddy idle checks read the conversations table instead of reopening the inspector', async () => {
+  const start = source.indexOf('async function assertSessionSyncIdle(');
+  const end = source.indexOf('let automationAccountSwitchTail', start);
+  const calls = [];
+  const ctx = {
+    PROFILE: { kind: 'codebuddy', sessionDb: '/fixture/codebuddy.db' },
+    readConversationStatuses: (db, ids) => { calls.push([db, ids]); return [{ id: 'a', status: 'Working' }]; },
+    codeBuddyNative: { sessionItems: async () => { throw new Error('native inspector must not be used'); } },
+    cdp: { connected: false }, cdpSend: async () => { throw new Error('renderer must not be used'); },
+    accountSwitchInProgress: false, autoCopyWorkerRunning: false, autoCopyQueue: [], sessionCopyLocks: new Map(),
+  };
+  vm.runInNewContext(source.slice(start, end), ctx);
+  await assert.rejects(ctx.assertSessionSyncIdle(['a']), /会话仍在运行/);
+  assert.deepEqual(calls, [['/fixture/codebuddy.db', ['a']]]);
+  ctx.readConversationStatuses = () => [{ id: 'a', status: 'Completed' }];
+  await ctx.assertSessionSyncIdle(['a']);
+});

@@ -120,8 +120,43 @@ test('session sizes include native CodeBuddy 5.x project transcripts and attachm
   assert.equal(sizes.get('native-1'),1281);
 });
 
-// 客户端删除的会话在登记表里只剩墓碑，旧安装遗留的历史甚至没有记录：用量统计
-// 必须按账号历史树读取，否则对应日期的 Token 会凭空变成 0。
+// CodeBuddy 5.x transcripts live outside the extension history tree. Copying a
+// 5.x session must carry the jsonl transcript and its tool-results, rebind the
+// destination sessionId, and compare equal without touching the legacy index.
+test('native CodeBuddy 5.x transcripts participate in guarded session copies', async t => {
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'codedaddy-native-sync-'));
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  const extensionRoot=path.join(root,'ext');
+  const nativeRoot=path.join(root,'native');
+  const files=createCodeBuddyFiles({root:extensionRoot,nativeRoot,sync});
+  files.register({id:'source',user_id:'user-a',cwd:'/fixture',title:'Fixture'});
+  files.register({id:'target',user_id:'user-b',cwd:'/fixture',title:'Fixture'});
+  const project=path.join(nativeRoot,'projects','Users-fixture');
+  fs.mkdirSync(path.join(project,'source','tool-results'),{recursive:true});
+  const lines=[
+    {type:'message',role:'user',content:[{type:'input_text',text:'question'}],sessionId:'source',cwd:'/fixture'},
+    {type:'message',role:'assistant',content:[{type:'text',text:'answer'}],sessionId:'source',cwd:'/fixture'},
+  ];
+  fs.writeFileSync(path.join(project,'source.jsonl'),lines.map(line=>JSON.stringify(line)).join('\n')+'\n');
+  fs.writeFileSync(path.join(project,'source','tool-results','out.txt'),'tool output');
+
+  const source=files.snapshot(null,'source',['target']);
+  assert.equal(source.root,path.resolve(nativeRoot));
+  assert.equal(source.records.length,2);
+  assert.equal(source.transcriptKey,'projects/Users-fixture/__session__.jsonl');
+  const target=files.snapshot(null,'target',['source']);
+  assert.equal(sync.compareSnapshots(source,target).kind,'left-extends');
+
+  const result=await sync.applySnapshotAsync(source,target,{backupRoot:path.join(root,'backups'),commit:async verify=>{await verify();}});
+  assert.equal(result.copied,2);
+  const targetJsonl=path.join(project,'target.jsonl');
+  const copied=fs.readFileSync(targetJsonl,'utf8').trim().split('\n').map(line=>JSON.parse(line));
+  assert.ok(copied.every(line=>line.sessionId==='target'));
+  assert.equal(fs.readFileSync(path.join(project,'target','tool-results','out.txt'),'utf8'),'tool output');
+  assert.equal(sync.compareSnapshots(files.snapshot(null,'source',['target']),files.snapshot(null,'target',['source'])).kind,'equal');
+  assert.equal(fs.existsSync(path.join(extensionRoot,'user-b')),false,'native copies must not create a legacy history entry');
+});
+
 test('usage collection reads account history trees including deleted or unregistered sessions',async t=>{
   const {root,files,base}=fixture(t);
   const cwd='/fixture';
@@ -168,4 +203,23 @@ test('token history excludes owners belonging to the other CodeBuddy profile',as
   assert.equal(filtered.files.length,1);
   assert.equal(filtered.sessionAccounts.foreign,undefined);
   assert.equal(filtered.sourceSession(path.join(foreign,'index.json')),'');
+});
+
+test('native CodeBuddy 5.x transcripts survive encrypted archive export and restore', async t => {
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'codedaddy-native-archive-'));
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  const extensionRoot=path.join(root,'ext'),nativeRoot=path.join(root,'native');
+  const files=createCodeBuddyFiles({root:extensionRoot,nativeRoot,sync});
+  files.register({id:'source',user_id:'user-a',cwd:'/fixture',title:'Fixture'});
+  files.register({id:'target',user_id:'user-b',cwd:'/fixture',title:'Fixture'});
+  const project=path.join(nativeRoot,'projects','Users-fixture');
+  fs.mkdirSync(path.join(project,'source','tool-results'),{recursive:true});
+  fs.writeFileSync(path.join(project,'source.jsonl'),JSON.stringify({type:'message',role:'user',content:[{type:'input_text',text:'hi'}],sessionId:'source'})+'\n');
+  fs.writeFileSync(path.join(project,'source','tool-results','out.txt'),'tool output');
+  const collected=files.collect('source');
+  assert.deepEqual(collected.map(entry=>entry.path).sort(),['projects/Users-fixture/source.jsonl','projects/Users-fixture/source/tool-results/out.txt']);
+  const archive={record:{id:'source'},files:collected.map(entry=>({path:entry.path,data:fs.readFileSync(entry.source).toString('base64')}))};
+  await files.restore(archive,'target',false);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(project,'target.jsonl'),'utf8')).sessionId,'target');
+  assert.equal(fs.readFileSync(path.join(project,'target','tool-results','out.txt'),'utf8'),'tool output');
 });

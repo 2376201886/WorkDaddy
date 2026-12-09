@@ -5,6 +5,40 @@ const crypto = require('node:crypto');
 const hash = value => crypto.createHash('sha256').update(value).digest('hex');
 const identityKeys = new Set(['conversationId','sessionId','conversation_id','session_id','ownerConversationId']);
 const validId = value => typeof value === 'string' && /^[A-Za-z0-9_-]{1,200}$/.test(value);
+// CodeBuddy 5.x keeps the live transcript at
+// <dataRoot>/projects/<workspace>/<id>.jsonl plus <id>/tool-results.
+// Share the layout lookup with the daemon's model-limit scanner.
+function nativeProjectEntriesAt(dataRoot, id) {
+  if (!dataRoot || !validId(id)) return [];
+  let projects;
+  try { projects = fs.readdirSync(path.join(dataRoot, 'projects'), { withFileTypes: true }); }
+  catch (_) { return []; }
+  const entries = [];
+  for (const entry of projects.sort((a, b) => a.name.localeCompare(b.name))) {
+    if (!entry.isDirectory() || entry.isSymbolicLink() || !validId(entry.name)) continue;
+    const workspace = path.join(dataRoot, 'projects', entry.name);
+    const jsonl = path.join(workspace, id + '.jsonl');
+    const sessionDir = path.join(workspace, id);
+    let jsonlStat = null, dirStat = null;
+    try { jsonlStat = fs.lstatSync(jsonl); } catch (_) {}
+    if (jsonlStat && (!jsonlStat.isFile() || jsonlStat.isSymbolicLink())) jsonlStat = null;
+    try { dirStat = fs.lstatSync(sessionDir); } catch (_) {}
+    if (dirStat && (!dirStat.isDirectory() || dirStat.isSymbolicLink())) dirStat = null;
+    if (!jsonlStat && !dirStat) continue;
+    entries.push({
+      workspace: entry.name,
+      jsonl: jsonlStat ? jsonl : '',
+      jsonlSize: jsonlStat ? jsonlStat.size : 0,
+      sessionDir: dirStat ? sessionDir : '',
+    });
+  }
+  return entries;
+}
+function findNativeTranscripts(dataRoot, id) {
+  return nativeProjectEntriesAt(dataRoot, id)
+    .filter(entry => entry.jsonl && entry.jsonlSize > 0)
+    .map(entry => entry.jsonl);
+}
 
 // CodeBuddy's extension owns per-account history trees. Expose their files in
 // the existing archive/snapshot vocabulary so panel and sync transactions stay
@@ -20,6 +54,78 @@ function createCodeBuddyFiles({root, sync, nativeRoot: nativeDataRoot = '', reso
     if (!row || !validId(row.id) || !validId(row.user_id) || typeof row.cwd !== 'string' || !path.isAbsolute(row.cwd)) throw Error('CodeBuddy 会话归属或工作区无效');
     rows.set(row.id, row);
   }
+  // CodeBuddy 5.x keeps the live transcript at
+  // <dataRoot>/projects/<workspace>/<id>.jsonl plus <id>/tool-results.
+  // The extension history tree above is legacy-only; without these files a
+  // 5.x session has no message records and every copy is rejected as missing.
+  function nativeProjectEntries(id) {
+    return nativeProjectEntriesAt(nativeDataRoot, id);
+  }
+  function hasNativeTranscript(id) {
+    return nativeProjectEntries(id).some(entry => entry.jsonl && entry.jsonlSize > 0);
+  }
+  function nativeSessionFiles(id) {
+    const files = [];
+    const walk = (directory, prefix, workspace, sub) => {
+      let children;
+      try { children = fs.readdirSync(directory, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name)); }
+      catch (_) { return; }
+      for (const child of children) {
+        if (child.name.startsWith('.') || /\.(?:lock|tmp|bak)$/.test(child.name)) continue;
+        if (child.isSymbolicLink()) continue;
+        const absolute = path.join(directory, child.name);
+        const next = sub ? sub + '/' + child.name : child.name;
+        if (child.isDirectory()) { walk(absolute, prefix, workspace, next); continue; }
+        if (!child.isFile()) continue;
+        files.push({
+          key: prefix + '/__session__/' + next,
+          relative: 'projects/' + workspace + '/' + id + '/' + next,
+          sourcePath: absolute,
+        });
+      }
+    };
+    for (const entry of nativeProjectEntries(id)) {
+      const prefix = 'projects/' + entry.workspace;
+      if (entry.jsonl) files.push({ key: prefix + '/__session__.jsonl', relative: 'projects/' + entry.workspace + '/' + id + '.jsonl', sourcePath: entry.jsonl });
+      if (entry.sessionDir) walk(entry.sessionDir, prefix, entry.workspace, '');
+    }
+    return files;
+  }
+  function useNativeSnapshot(id, aliases) {
+    if (!nativeDataRoot) return false;
+    if (hasNativeTranscript(id)) return true;
+    return aliases.some(alias => alias !== id && hasNativeTranscript(alias));
+  }
+  function nativeRelative(key, id) {
+    const parts = key.split('/');
+    if (parts[0] !== 'projects' || parts.length < 3) throw Error('CodeBuddy 会话归档格式不兼容');
+    const workspace = parts[1];
+    const rest = parts.slice(2);
+    if (rest.length === 1 && rest[0] === '__session__.jsonl') return 'projects/' + workspace + '/' + id + '.jsonl';
+    if (rest[0] === '__session__' && rest.length >= 2) return 'projects/' + workspace + '/' + id + '/' + rest.slice(1).join('/');
+    throw Error('CodeBuddy 会话归档格式不兼容');
+  }
+  function nativeLineSemantic(line, aliases) {
+    if (!line.trim()) return '';
+    let record;
+    try { record = JSON.parse(line); } catch (_) { throw Error('CodeBuddy 会话文件未写完或已损坏'); }
+    if (!record || typeof record !== 'object' || Array.isArray(record) || typeof record.type !== 'string') throw Error('CodeBuddy 消息格式不受支持');
+    if (aliases.includes(record.sessionId)) record.sessionId = '__session__';
+    return JSON.stringify(record);
+  }
+  function rebindNativeBytes(text, aliases, targetId) {
+    return Buffer.from(text.split('\n').map(line => {
+      const carriage = line.endsWith('\r');
+      const body = carriage ? line.slice(0, -1) : line;
+      if (!body.trim()) return line;
+      let record;
+      try { record = JSON.parse(body); } catch (_) { throw Error('CodeBuddy 会话文件未写完或已损坏'); }
+      if (!record || typeof record !== 'object' || Array.isArray(record) || typeof record.type !== 'string') throw Error('CodeBuddy 消息格式不受支持');
+      if (record.sessionId === targetId || !aliases.includes(record.sessionId)) return line;
+      record.sessionId = targetId;
+      return JSON.stringify(record) + (carriage ? '\r' : '');
+    }).join('\n'));
+  }
   function bases(id) {
     const row=rows.get(id);
     if(!row) throw Error('未找到 CodeBuddy 会话归属');
@@ -32,16 +138,21 @@ function createCodeBuddyFiles({root, sync, nativeRoot: nativeDataRoot = '', reso
       ['codebuddy-file-tree', [...base,'file-tree',workspace,id].join('/')],
     ];
   }
-  function safe(relative) {
+  function safeUnder(base, relative) {
     const parts=relative.split('/');
     if(parts.some(p=>!p || p==='.' || p==='..' || /[\\\x00]/.test(p))) throw Error('无效的会话文件路径');
-    let target=path.resolve(root);
+    let target=path.resolve(base);
     for(const part of parts) {
       target=path.join(target,part);
       try {if(fs.lstatSync(target).isSymbolicLink()) throw Error('会话目录包含符号链接');}
       catch(e){if(e.code!=='ENOENT')throw e;}
     }
     return target;
+  }
+  function safe(relative) { return safeUnder(root, relative); }
+  function nativeSafe(relative) {
+    if (!nativeDataRoot) throw Error('CodeBuddy 原生数据目录不可用');
+    return safeUnder(nativeDataRoot, relative);
   }
   function relativeFor(key,id) {
     for(const [prefix,relative] of bases(id)) {
@@ -57,41 +168,74 @@ function createCodeBuddyFiles({root, sync, nativeRoot: nativeDataRoot = '', reso
   }
   function snapshot(_root,id,aliases=[]) {
     const known=Array.from(new Set([id,...aliases])), files=new Map();let totalBytes=0;
-    function visit(relative,key) {
-      const file=safe(relative);let stat;
-      try{stat=fs.lstatSync(file);}catch(e){if(e.code==='ENOENT')return;throw e;}
-      if(stat.isDirectory()) {for(const name of fs.readdirSync(file).sort()) {
-        if(name.startsWith('.') || /\.(?:lock|tmp|bak)$/.test(name))continue;
-        visit(relative+'/'+name,key+'/'+name);
-      }return;}
+    const nativeMode = useNativeSnapshot(id, known);
+    function attach(sourcePath, logicalKey, relative, isTranscript) {
+      let stat;
+      try{stat=fs.lstatSync(sourcePath);}catch(e){if(e.code==='ENOENT')return;throw e;}
+      if(stat.isSymbolicLink())throw Error('会话文件包含符号链接，未同步');
       if(!stat.isFile())throw Error('不支持的会话文件类型');
-      const bytes=fs.readFileSync(file),after=fs.statSync(file);
+      const bytes=fs.readFileSync(sourcePath),after=fs.statSync(sourcePath);
       if(bytes.length!==stat.size || stat.mtimeMs!==after.mtimeMs || stat.ctimeMs!==after.ctimeMs)throw Error('会话文件正在变化');
       let semantic=hash(bytes);
-      if(key.startsWith('workspace/sessions/') && file.endsWith('.json')) {
-        let json;try{json=JSON.parse(bytes);}catch{throw Error('CodeBuddy 会话文件未写完或已损坏');}
-        semantic=hash(JSON.stringify(normalize(json,known)));
-      }
-      files.set(key,{relative,sourcePath:file,bytes,hash:hash(bytes),semantic,size:stat.size,mode:stat.mode&0o777,mtimeMs:stat.mtimeMs,ctimeMs:stat.ctimeMs});totalBytes+=stat.size;
+      if(isTranscript) semantic=hash(bytes.toString('utf8').split('\n').map(line=>nativeLineSemantic(line,known)).join('\n'));
+      files.set(logicalKey,{relative,sourcePath,bytes,hash:hash(bytes),semantic,size:stat.size,mode:stat.mode&0o777,mtimeMs:stat.mtimeMs,ctimeMs:stat.ctimeMs});totalBytes+=stat.size;
     }
-    for(const [prefix,relative] of bases(id)) visit(relative,prefix+'/__session__');
-    const indexKey='workspace/sessions/__session__/index.json',indexFile=files.get(indexKey);
-    let records=null;
-    if(indexFile) {
-      const index=JSON.parse(indexFile.bytes);
-      if(!Array.isArray(index.messages))throw Error('CodeBuddy 消息索引格式不兼容');
-      records=index.messages.map(entry=>{
-        if(!validId(entry.id))throw Error('CodeBuddy 消息标识无效');
-        const file=files.get('workspace/sessions/__session__/messages/'+entry.id+'.json');
-        if(!file)throw Error('CodeBuddy 会话缺少消息文件');
-        return file.semantic;
-      });
-      if(!records.length)throw Error('会话消息文件没有消息，未同步');
-    } else if(files.size) throw Error('CodeBuddy 会话缺少消息索引');
-    const result={root:path.resolve(root),id,aliases:known,files,totalBytes,records,transcriptKey:indexFile?indexKey:null};
+    let records=null, transcriptKey=null, snapshotRoot=path.resolve(root);
+    if (nativeMode) {
+      snapshotRoot = nativeDataRoot;
+      for (const item of nativeSessionFiles(id)) {
+        const isTranscript = /^projects\/[^/]+\/__session__\.jsonl$/.test(item.key);
+        attach(item.sourcePath, item.key, item.relative, isTranscript);
+      }
+      const transcript = [...files].find(([key]) => /^projects\/[^/]+\/__session__\.jsonl$/.test(key));
+      if (transcript) {
+        const normalized = transcript[1].bytes.toString('utf8').split('\n')
+          .map(line => nativeLineSemantic(line, known)).filter(Boolean);
+        if (!normalized.length) throw Error('会话消息文件没有消息，未同步');
+        records = normalized.map(value => hash(value));
+        transcriptKey = transcript[0];
+      } else if (files.size) throw Error('CodeBuddy 会话缺少消息索引');
+    } else {
+      function visit(relative,key) {
+        const file=safe(relative);let stat;
+        try{stat=fs.lstatSync(file);}catch(e){if(e.code==='ENOENT')return;throw e;}
+        if(stat.isDirectory()) {for(const name of fs.readdirSync(file).sort()) {
+          if(name.startsWith('.') || /\.(?:lock|tmp|bak)$/.test(name))continue;
+          visit(relative+'/'+name,key+'/'+name);
+        }return;}
+        if(!stat.isFile())throw Error('不支持的会话文件类型');
+        const bytes=fs.readFileSync(file),after=fs.statSync(file);
+        if(bytes.length!==stat.size || stat.mtimeMs!==after.mtimeMs || stat.ctimeMs!==after.ctimeMs)throw Error('会话文件正在变化');
+        let semantic=hash(bytes);
+        if(key.startsWith('workspace/sessions/') && file.endsWith('.json')) {
+          let json;try{json=JSON.parse(bytes);}catch{throw Error('CodeBuddy 会话文件未写完或已损坏');}
+          semantic=hash(JSON.stringify(normalize(json,known)));
+        }
+        files.set(key,{relative,sourcePath:file,bytes,hash:hash(bytes),semantic,size:stat.size,mode:stat.mode&0o777,mtimeMs:stat.mtimeMs,ctimeMs:stat.ctimeMs});totalBytes+=stat.size;
+      }
+      for(const [prefix,relative] of bases(id)) visit(relative,prefix+'/__session__');
+      const indexKey='workspace/sessions/__session__/index.json',indexFile=files.get(indexKey);
+      if(indexFile) {
+        const index=JSON.parse(indexFile.bytes);
+        if(!Array.isArray(index.messages))throw Error('CodeBuddy 消息索引格式不兼容');
+        records=index.messages.map(entry=>{
+          if(!validId(entry.id))throw Error('CodeBuddy 消息标识无效');
+          const file=files.get('workspace/sessions/__session__/messages/'+entry.id+'.json');
+          if(!file)throw Error('CodeBuddy 会话缺少消息文件');
+          return file.semantic;
+        });
+        if(!records.length)throw Error('会话消息文件没有消息，未同步');
+      } else if(files.size) throw Error('CodeBuddy 会话缺少消息索引');
+      transcriptKey = indexFile ? indexKey : null;
+    }
+    const result={root:snapshotRoot,id,aliases:known,files,totalBytes,records,transcriptKey};
     result.reread=()=>snapshot(null,id,known);
-    result.resolveRelative=key=>relativeFor(key,id);
+    result.resolveRelative=key=>nativeMode?nativeRelative(key,id):relativeFor(key,id);
     result.rewriteBytes=(key,file,target)=>{
+      if(nativeMode) {
+        if(/^projects\/[^/]+\/__session__\.jsonl$/.test(key)) return rebindNativeBytes(file.bytes.toString('utf8'), known, target.id);
+        return null;
+      }
       if(!key.startsWith('workspace/sessions/') || !key.endsWith('.json')) return null;
       const rewrite=value=>{
         if(Array.isArray(value))return value.map(rewrite);
@@ -118,59 +262,15 @@ function createCodeBuddyFiles({root, sync, nativeRoot: nativeDataRoot = '', reso
       else throw Error('不支持的会话文件类型');
     }
     for(const [,relative] of bases(id))await visit(relative);
-    return {totalBytes,fingerprint:hash(JSON.stringify(markers))};
-  }
-  // CodeBuddy 5.x moved the live transcript out of the extension history tree
-  // into <dataRoot>/projects/<workspace>/<id>.jsonl (+ <id>/tool-results).
-  // Count those native files for the session list; without this every 5.x
-  // conversation reports 0 B even though the transcript has content.
-  function nativeProjectIndex() {
-    const index=new Map();
-    if(!nativeDataRoot)return index;
-    function add(id,file) {
-      if(!validId(id))return;
-      const list=index.get(id)||[];list.push(file);index.set(id,list);
-    }
-    let projects=[];
-    try {projects=fs.readdirSync(path.join(nativeDataRoot,'projects'),{withFileTypes:true});}
-    catch(_) {return index;}
-    for(const entry of projects) {
-      if(entry.isSymbolicLink())continue;
-      const project=path.join(nativeDataRoot,'projects',entry.name);
-      if(entry.isFile()) {
-        const match=/^([A-Za-z0-9_-]{1,200})\.jsonl$/.exec(entry.name);
-        if(match)add(match[1],project);
-        continue;
-      }
-      if(!entry.isDirectory())continue;
-      let children=[];
-      try {children=fs.readdirSync(project,{withFileTypes:true});}
-      catch(_) {continue;}
-      for(const child of children) {
-        if(child.isSymbolicLink())continue;
-        const match=/^([A-Za-z0-9_-]{1,200})(?:\.jsonl)?$/.exec(child.name);
-        if(!match || (child.name!==match[1] && child.name!==match[1]+'.jsonl'))continue;
-        add(match[1],path.join(project,child.name));
-      }
-    }
-    return index;
-  }
-  async function nativeSessionSize(files) {
-    let totalBytes=0;
-    async function visit(file) {
+    for(const item of nativeSessionFiles(id)) {
       let stat;
-      try {stat=await fs.promises.lstat(file);}catch(error){if(error.code==='ENOENT')return;throw error;}
+      try {stat=await fs.promises.lstat(item.sourcePath);}catch(error){if(error.code==='ENOENT')continue;throw error;}
       if(stat.isSymbolicLink())throw Error('会话目录包含符号链接');
-      if(stat.isDirectory()) {
-        for(const name of (await fs.promises.readdir(file)).sort()) {
-          if(name.startsWith('.') || /\.(?:lock|tmp|bak)$/.test(name))continue;
-          await visit(path.join(file,name));
-        }
-      } else if(stat.isFile())totalBytes+=stat.size;
-      else throw Error('不支持的会话文件类型');
+      if(!stat.isFile())throw Error('不支持的会话文件类型');
+      markers.push([item.key,stat.size,stat.mtimeMs,stat.ctimeMs]);
+      totalBytes+=stat.size;
     }
-    for(const file of files)await visit(file);
-    return totalBytes;
+    return {totalBytes,fingerprint:hash(JSON.stringify(markers))};
   }
   // CodeDaddy keeps each conversation's request log inside the owning account's
   // history tree. Statistics read that tree instead of the live session
@@ -216,17 +316,25 @@ function createCodeBuddyFiles({root, sync, nativeRoot: nativeDataRoot = '', reso
     tokenIndex = {at:Date.now(),excludedKey,value};
     return value;
   }
+  function archivePath(key,id) {
+    return key.startsWith('projects/')
+      ? key.replace(/__session__\.jsonl$/, id+'.jsonl').replace('/__session__/','/'+id+'/')
+      : key.replace('/__session__/','/'+id+'/');
+  }
   function collect(id) {
-    return [...snapshot(null,id).files].map(([key,file])=>({path:key.replace('/__session__/','/'+id+'/'),source:file.sourcePath,size:file.size}));
+    return [...snapshot(null,id).files].map(([key,file])=>({path:archivePath(key,id),source:file.sourcePath,size:file.size}));
   }
   async function restore(archive,newId,staged) {
     const oldId=String(archive.record?.id || '');if(!validId(oldId))throw Error('会话归档 ID 无效');
+    const escaped=oldId.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
     const targets=new Set();const written=[];
     try {
       for(const entry of archive.files || []) {
         if(typeof entry.path!=='string')throw Error('会话归档路径无效');
-        const key=entry.path.replace('/'+oldId+'/','/__session__/');
-        const target=safe(relativeFor(key,newId));
+        const key=entry.path.startsWith('projects/')
+          ? entry.path.replace(new RegExp('/'+escaped+'\\.jsonl$'),'/__session__.jsonl').replace(new RegExp('/'+escaped+'/'),'/__session__/')
+          : entry.path.replace('/'+oldId+'/','/__session__/');
+        const target=key.startsWith('projects/')?nativeSafe(nativeRelative(key,newId)):safe(relativeFor(key,newId));
         if(targets.has(target))throw Error('会话归档路径重复');targets.add(target);
         fs.mkdirSync(path.dirname(target),{recursive:true,mode:0o700});
         if(staged)await fs.promises.copyFile(entry.source,target,fs.constants.COPYFILE_EXCL);
@@ -243,12 +351,17 @@ function createCodeBuddyFiles({root, sync, nativeRoot: nativeDataRoot = '', reso
           };
           let json;try{json=JSON.parse(await fs.promises.readFile(target,'utf8'));}catch{throw Error('CodeBuddy 会话归档格式不兼容');}
           await fs.promises.writeFile(target,JSON.stringify(rewrite(json)),{mode:0o600});
+        } else if(/^projects\/[^/]+\/__session__\.jsonl$/.test(key)) {
+          const text=await fs.promises.readFile(target,'utf8');
+          const rebound=rebindNativeBytes(text,[oldId],newId);
+          if(!rebound.equals(Buffer.from(text)))await fs.promises.writeFile(target,rebound,{mode:0o600});
         }
       }
       snapshot(null,newId);
     }catch(e){for(const file of written)await fs.promises.unlink(file).catch(()=>{});throw e;}
   }
   async function publish(id,sourceId,metadata) {
+    if(hasNativeTranscript(id)) return async()=>{};
     const row=rows.get(id);if(!row)throw Error('未找到会话归属');
     const indexFile=safe(path.posix.dirname(bases(id)[0][1])+'/index.json');
     fs.mkdirSync(path.dirname(indexFile),{recursive:true,mode:0o700});
@@ -357,16 +470,11 @@ function createCodeBuddyFiles({root, sync, nativeRoot: nativeDataRoot = '', reso
   return {register,collect,tokenOptions,restore,remove,snapshot,publish,commit,deleteSessions,
     sync:{...sync,readSnapshot:snapshot,readSnapshotAsync:async(...args)=>snapshot(...args),
       readSessionSizes:async(_root,ids)=>{
-        const result=new Map(),native=nativeProjectIndex();
+        const result=new Map();
         for(const id of ids){
           let total=0,known=false;
           try {total+=(await fileMarkers(id)).totalBytes;known=true;}
           catch(_) {}
-          const nativeFiles=native.get(String(id))||[];
-          if(nativeFiles.length) {
-            try {total+=await nativeSessionSize(nativeFiles);known=true;}
-            catch(_) {known=false;}
-          }
           result.set(id,known?total:null);
         }
         return result;
@@ -376,4 +484,4 @@ function createCodeBuddyFiles({root, sync, nativeRoot: nativeDataRoot = '', reso
     },
   };
 }
-module.exports={createCodeBuddyFiles};
+module.exports={createCodeBuddyFiles,findNativeTranscripts};
