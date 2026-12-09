@@ -414,7 +414,8 @@ function allowedAuthOrigins(profile = ACTIVE_PROFILE) {
 
 function authRecordFromJson(file, json, { strict = DYNAMIC_AUTH_DISCOVERY } = {}) {
   if (!json || typeof json !== 'object' || Array.isArray(json)) return null;
-  const acct = json.account || (Array.isArray(json.accounts) && json.accounts[0]) || null;
+  const acct = json.account || (Array.isArray(json.accounts) && json.accounts[0]) ||
+    (Array.isArray(json.allAccounts) && json.allAccounts[0]) || null;
   if (!acct || !acct.uid) return null;
   const auth = json.auth && typeof json.auth === 'object' ? json.auth : {};
   const rawToken = auth.accessToken ?? auth.access_token ?? auth.token;
@@ -2056,7 +2057,8 @@ function switchTo(dataDir, uid, log = () => {}) {
   }
   const raw = fs.readFileSync(src, 'utf8');
   const json = wdCompatDecryptAuthJson(JSON.parse(raw)); // [wd-compat] 校验前解密；写回仍用 raw 原字节
-  const acct = json.account || (Array.isArray(json.accounts) && json.accounts[0]);
+  const acct = json.account || (Array.isArray(json.accounts) && json.accounts[0]) ||
+    (Array.isArray(json.allAccounts) && json.allAccounts[0]);
   if (!acct || accountIdentity(acct) !== uid) {
     throw new Error('备份文件校验失败：uid 不匹配，已中止切换');
   }

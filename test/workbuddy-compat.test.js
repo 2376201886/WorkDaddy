@@ -374,3 +374,12 @@ test('Windows key lookup scans per-user, x86 and running-process installs', () =
   assert.equal(candidates[0], 'D:\\Apps\\WorkBuddy\\versions\\5.12.3\\WorkBuddy-app.exe');
   assert.ok(candidates.includes('C:\\Program Files (x86)\\WorkBuddy\\WorkBuddy.exe'));
 });
+
+test('auth parsing falls back to allAccounts when account is absent', () => {
+  const record = lib.parseAuthJson({
+    allAccounts: [{ uid: 'all-accounts-user', nickname: 'Backup', phoneNumber: '13800000000' }],
+    auth: { accessToken: 'plain-access-token', domain: 'https://www.workbuddy.cn' },
+  }, { strict: false });
+  assert.ok(record, 'allAccounts-only auth file must still be readable');
+  assert.equal(record.uid, 'all-accounts-user');
+});
