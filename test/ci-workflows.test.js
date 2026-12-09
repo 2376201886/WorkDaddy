@@ -17,7 +17,7 @@ test('build workflow compiles macOS, Windows and Linux on main/dev pushes', () =
   assert.match(build, /scripts\/build-linux-deb\.sh/);
   assert.match(build, /build-win-installer\.ps1/);
   assert.match(build, /ci-mac-shell\.sh/);
-  assert.match(build, /workflow_call/);
+  assert.match(build, /- released/);
 });
 
 test('workflows avoid deprecated Node 20 action majors', () => {
@@ -28,7 +28,7 @@ test('workflows avoid deprecated Node 20 action majors', () => {
     'actions/upload-artifact@v4',
     'actions/download-artifact@v4',
   ];
-  for (const name of ['build.yml', 'lint.yml', 'release.yml', 'pr-cleanup.yml']) {
+  for (const name of ['build.yml', 'lint.yml', 'pr-cleanup.yml']) {
     const source = workflow(name);
     for (const action of deprecated) {
       assert.ok(!source.includes(action), `${name} 仍在使用会告警的 ${action}`);
@@ -43,12 +43,13 @@ test('lint workflow runs the repository static checks', () => {
   assert.match(lint, /tags:/);
 });
 
-test('release workflow rebuilds all platforms and attaches assets with checksums', () => {
-  const release = workflow('release.yml');
-  assert.match(release, /- released/);
-  assert.match(release, /uses: \.\/\.github\/workflows\/build\.yml/);
-  assert.match(release, /gh release upload/);
-  assert.match(release, /sha256sum/);
+test('release event publishes the three-platform artifacts with checksums', () => {
+  const build = workflow('build.yml');
+  assert.match(build, /^  release:/m);
+  assert.match(build, /if: github\.event_name == 'release'/);
+  assert.match(build, /gh release upload/);
+  assert.match(build, /sha256sum/);
+  assert.equal(fs.existsSync(path.join(root, '.github', 'workflows', 'release.yml')), false);
 });
 
 test('closed pull requests clean up their build artifacts', () => {

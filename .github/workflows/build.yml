@@ -1,7 +1,7 @@
 name: "Build"
 
 # 每次推送到 main / dev、每个 PR、每个版本标签，都会在 macOS / Windows / Linux
-# 上真实打包并校验产物；发布流程通过 release.yml 复用本工作流（workflow_call）。
+# 上真实打包并校验产物；发布 Release 时在同一个 run 里把安装包附加到 Release。
 on:
   push:
     branches:
@@ -17,13 +17,9 @@ on:
         description: "版本号（留空则读取 scripts/daemon.js 的 DAEMON_VERSION）"
         required: false
         default: ""
-  workflow_call:
-    inputs:
-      version:
-        description: "覆盖构建版本号"
-        required: false
-        type: string
-        default: ""
+  release:
+    types:
+      - released
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -325,3 +321,53 @@ jobs:
           else
             gh api -X POST "repos/$REPO/issues/$PR/comments" -f body="$body" >/dev/null
           fi
+
+  publish:
+    name: "Publish release assets"
+    needs:
+      - verify
+      - build
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: "Download build artifacts"
+        uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: "Attach assets and checksums"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          files=(dist/*)
+          if [ "${#files[@]}" -eq 0 ]; then
+            echo "::error::没有可发布的产物"
+            exit 1
+          fi
+          gh release upload "$TAG" --repo "$REPO" "${files[@]}" --clobber
+          ( cd dist && sha256sum * | sort -k2 ) > sums.txt
+          gh release view "$TAG" --repo "$REPO" --json body --jq .body > body.md
+          python3 - <<'PY'
+          import pathlib
+
+          marker = '<!-- workdaddy-checksums -->'
+          body = pathlib.Path('body.md').read_text(encoding='utf-8')
+          sums = pathlib.Path('sums.txt').read_text(encoding='utf-8').strip()
+
+          index = body.find(marker)
+          if index != -1:
+              body = body[:index].rstrip()
+
+          section = f"{marker}\n## SHA-256\n\n```\n{sums}\n```\n"
+          notes = (body.rstrip() + '\n\n' + section).lstrip() if body.strip() else section
+          pathlib.Path('notes.md').write_text(notes, encoding='utf-8')
+          PY
+          gh release edit "$TAG" --repo "$REPO" --notes-file notes.md
+          echo "已发布 $TAG：${#files[@]} 个安装包"
