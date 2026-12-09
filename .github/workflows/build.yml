@@ -345,14 +345,15 @@ jobs:
           TAG: ${{ github.event.release.tag_name }}
         run: |
           set -euo pipefail
-          shopt -s nullglob
-          files=(dist/*)
+          # upload-artifact 会保留 release/ 之后的相对目录（macos/、linux/、windows/），
+          # 递归收集真实文件，gh 上传时自动取 basename 作为资产名。
+          mapfile -d '' files < <(find dist -type f -print0)
           if [ "${#files[@]}" -eq 0 ]; then
             echo "::error::没有可发布的产物"
             exit 1
           fi
+          find dist -type f -print0 | xargs -0 sha256sum | sed -E 's|  dist/([^/]+/)*|  |' | sort -k2 > sums.txt
           gh release upload "$TAG" --repo "$REPO" "${files[@]}" --clobber
-          ( cd dist && sha256sum * | sort -k2 ) > sums.txt
           gh release view "$TAG" --repo "$REPO" --json body --jq .body > body.md
           python3 - <<'PY'
           import pathlib
