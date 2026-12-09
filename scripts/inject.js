@@ -9962,7 +9962,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         mountAutomationModal(mask);
         mask.addEventListener('click', function (event) {
           if (!event.target.closest || !event.target.closest('[data-auto-discovery-example]')) return;
-          api('/api/open-url', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ url: 'https://gitee.com/Ghost64847/workdaddy-official-plugin' }) }).catch(function (error) { toast(error.message || '无法打开仓库', true, root); });
+          api('/api/open-url', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ url: 'https://github.com/Ghost64847/workdaddy-official-plugin' }) }).catch(function (error) { toast(error.message || '无法打开仓库', true, root); });
         });
       }
       function showAutomationDiscovery() {
