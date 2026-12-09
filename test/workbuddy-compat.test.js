@@ -383,3 +383,14 @@ test('auth parsing falls back to allAccounts when account is absent', () => {
   assert.ok(record, 'allAccounts-only auth file must still be readable');
   assert.equal(record.uid, 'all-accounts-user');
 });
+
+test('auth parsing ignores an empty account placeholder before allAccounts', () => {
+  const record = lib.parseAuthJson({
+    account: {},
+    accounts: [],
+    allAccounts: [{ uid: 'real-account', nickname: 'Real' }],
+    auth: { accessToken: 'plain-access-token', domain: 'https://www.workbuddy.cn' },
+  }, { strict: false });
+  assert.ok(record, 'empty account placeholder must not hide allAccounts');
+  assert.equal(record.uid, 'real-account');
+});
