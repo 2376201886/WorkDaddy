@@ -149,8 +149,13 @@ test('client running cache refreshes in the background and survives probe failur
   assert.equal(probeCalls, 0, 'defining the cache must not spawn a probe before the startup gate');
   assert.equal(refreshTimer, undefined, 'defining the cache must not start a timer');
   ctx.startClientRunningMonitor();
-  // 启动时立即刷新一次（fire-and-forget），缓存随后就位
-  await new Promise((resolve) => setTimeout(resolve, 10));
+  // 启动时立即刷新一次（fire-and-forget），缓存随后就位。
+  // 固定 10ms 在慢 runner 上会偶发未完成，这里轮询缓存状态而不是赌时序。
+  const cacheValue = () => vm.runInNewContext('clientRunningState.value', ctx);
+  const deadline = Date.now() + 2000;
+  while (cacheValue() === null && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
   assert.equal(probeCalls, 1, 'cache should refresh once at startup');
   assert.equal(await ctx.refreshClientRunning(), true, 'cache should hold the probe result');
   assert.equal(probeCalls, 2);
