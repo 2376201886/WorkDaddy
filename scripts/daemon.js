@@ -559,9 +559,10 @@ const primaryAccountStore = createPrimaryAccountStore(DATA_DIR, (uid) => fs.exis
 // 1.2.99：CodeDaddy 会话同步支持 5.x 原生 projects 正文，并修复原生调试连接并发关闭。
 // 1.2.100：面板高度上限避开 WorkBuddy 顶部 64px 拖拽区，并增加「恢复默认高度」入口。
 // 1.3.0：MINOR。面板高度按窗口顶部拖拽区实测调整（最大 innerHeight-80，最小 400 保证一行账号完整可见）。
+// 1.3.1：面板高度「恢复默认」移到主题页，移除双击把手的重置手势。
 // SemVer 2.0.0：PATCH 只放修复；兼容新增功能用 MINOR（1.3.0 起按此执行）。
-const DAEMON_VERSION = '1.3.0';
-const DAEMON_BUILD_ID = 'release-1.3.0-panel-range';
+const DAEMON_VERSION = '1.3.1';
+const DAEMON_BUILD_ID = 'release-1.3.1-panel-reset-theme';
 const usageReporter = createUsageReporter({ profile: PROFILE.id, version: DAEMON_VERSION });
 configureAutomationRuntime({version: DAEMON_VERSION, profileId: PROFILE.id, platform: process.platform});
 const automationDiscovery = createAutomationDiscovery({

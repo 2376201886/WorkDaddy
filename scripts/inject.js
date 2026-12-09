@@ -2644,7 +2644,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '设置读取失败，请重新打开面板': 'Could not read settings. Reopen the panel',
     '设置保存失败，请重试': 'Could not save settings. Try again',
     '语言': 'Language', '中文': 'Chinese', '英语': 'English', 'English': 'English', '跟随系统': 'Follow system', '设置语言': 'Language', '首次打开时自动跟随系统语言；未匹配时使用英语。': 'The first launch follows your system language. English is used when no match is found.', '语言设置已更新': 'Language updated',
-    'CodeBuddy 暂不支持毛玻璃主题': 'Frosted glass theme is not yet supported in CodeBuddy', '默认': 'Default', 'WorkDaddy 主题': 'WorkDaddy theme', '毛玻璃': 'Frosted glass', '护眼绿': 'Eye-care green', '赛博紫': 'Cyber purple', '主题外观': 'Theme appearance', '壁纸': 'Wallpaper', '头像': 'Avatar', '自定义壁纸': 'Custom wallpaper', '背景蒙版': 'Background overlay', '背景毛玻璃': 'Background blur', '恢复默认': 'Restore default', '恢复官方头像': 'Restore official avatar', '调整面板高度': 'Resize panel', '拖动调整面板高度，双击恢复默认': 'Drag to resize the panel; double-click to restore the default', '面板高度': 'Panel height', '拖动面板顶部边缘可调整高度。': 'Drag the top edge of the panel to resize it.',
+    'CodeBuddy 暂不支持毛玻璃主题': 'Frosted glass theme is not yet supported in CodeBuddy', '默认': 'Default', 'WorkDaddy 主题': 'WorkDaddy theme', '毛玻璃': 'Frosted glass', '护眼绿': 'Eye-care green', '赛博紫': 'Cyber purple', '主题外观': 'Theme appearance', '壁纸': 'Wallpaper', '头像': 'Avatar', '自定义壁纸': 'Custom wallpaper', '背景蒙版': 'Background overlay', '背景毛玻璃': 'Background blur', '恢复默认': 'Restore default', '恢复官方头像': 'Restore official avatar', '调整面板高度': 'Resize panel', '拖动调整面板高度': 'Drag to resize the panel', '面板高度': 'Panel height', '拖动面板顶部边缘可调整高度。': 'Drag the top edge of the panel to resize it.',
     '加载中…': 'Loading…', '读取中…': 'Reading…', '正在读取设置…': 'Reading settings…', '查询中…': 'Checking…', '暂无快捷短语': 'No quick phrases', '暂无快捷短语，点击「+ 新增」添加': 'No quick phrases. Click “+ Add” to create one.', '当前还未添加模型': 'No models added yet', '还没有模型备份': 'No model backups yet', '当前筛选下没有会话': 'No sessions match the current filter', '暂无进行中的会话': 'No active sessions', '暂无官方壁纸': 'No built-in wallpapers', '还没有自定义壁纸，先上传一张': 'No custom wallpapers yet. Upload one to start.', '壁纸加载中…': 'Loading wallpapers…', '壁纸加载失败（daemon 不可达）': 'Wallpaper loading failed (daemon unavailable)',
     '发送失败: ': 'Send failed: ', '发送失败': 'Send failed', '打开面板失败: ': 'Could not open panel: ', '设置失败: ': 'Settings failed: ', '设置失败': 'Settings failed', '请求失败': 'Request failed', '操作失败': 'Operation failed', '读取文件失败': 'Could not read file', '复制失败': 'Copy failed', '复制失败: ': 'Copy failed: ', '删除失败: ': 'Delete failed: ', '删除失败': 'Delete failed', '切换失败: ': 'Switch failed: ', '应用主题失败: ': 'Could not apply theme: ', '蒙版设置失败: ': 'Overlay setting failed: ', '毛玻璃设置失败: ': 'Blur setting failed: ', '诊断设置保存失败: ': 'Could not save diagnostics setting: ', '无法连接本地服务: ': 'Cannot connect to local service: ', '请确认守护进程已运行': 'Make sure the daemon is running',
     '执行中': 'Running', '已停用': 'Disabled', '示例': 'Examples', '手动触发': 'Manual trigger', '等待触发': 'Waiting for trigger', '上次已完成': 'Last completed', '上次失败': 'Last failed', '上次已停止': 'Last stopped', '停止本次执行': 'Stop this run', '手动任务无需自动触发': 'Manual tasks do not need automatic triggers', '启用自动触发': 'Enable automatic triggers', '成长计划连续活跃天数': 'Consecutive active days in Growth Plan', '活跃天数读取失败': 'Unable to read active days', '正在读取活跃天数': 'Loading active days', '活跃 ': 'Active ', '此任务由事件或定时自动触发，无需手动运行': 'This task runs automatically on its event or schedule', '当前客户端不支持成长活跃查询': 'Growth activity is unavailable in this client',
@@ -4649,7 +4649,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       '</div>',
       '</div>',
       '<div class="wbs-panel">',
-      '<div class="wbs-resize-handle" role="separator" aria-orientation="horizontal" aria-label="调整面板高度" aria-valuemin="400" aria-valuenow="650" tabindex="0" title="拖动调整面板高度，双击恢复默认"></div>',
+      '<div class="wbs-resize-handle" role="separator" aria-orientation="horizontal" aria-label="调整面板高度" aria-valuemin="400" aria-valuenow="650" tabindex="0" title="拖动调整面板高度"></div>',
       '<div class="wbs-head">',
       '<div class="wbs-head-left">',
       '<div class="wbs-title-wrap"><div class="wbs-title-row">',
@@ -7710,7 +7710,8 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       return next;
     }
     function syncPanelSizeCard() {
-      var card = aboutPane && aboutPane.querySelector('#wbs-panel-size-card');
+      var card = themePane && typeof themePane.querySelector === 'function'
+        ? themePane.querySelector('#wbs-panel-size-card') : null;
       if (card) card.style.display = storedPanelHeight() ? '' : 'none';
     }
     function resetPanelHeight() {
@@ -7751,11 +7752,6 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       });
       listen(window, 'pointerup', finish);
       listen(window, 'pointercancel', finish);
-      listen(resizeHandle, 'dblclick', function (event) {
-        event.preventDefault();
-        event.stopPropagation();
-        resetPanelHeight();
-      });
       listen(resizeHandle, 'keydown', function (event) {
         if (event.key === 'Home') {
           event.preventDefault(); event.stopPropagation(); resetPanelHeight(); return;
@@ -12178,8 +12174,19 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         '<div class="wbs-ask-row">' +
         '<label class="wbs-ask-label" for="wbs-text-shadow">消息文字阴影<span class="wbs-ask-hint">增强壁纸上的消息文字辨识度</span></label>' +
         '<label class="wbs-switch"><input type="checkbox" id="wbs-text-shadow" checked disabled><span class="wbs-switch-slider"></span></label>' +
-        '</div></div>');
+        '</div></div>' +
+        '<div class="wbs-pcard wbs-settings-card wbs-panel-size-card" id="wbs-panel-size-card" style="display:none">' +
+        '<div class="wbs-settings-row">' +
+        '<span class="wbs-pcard-title">面板高度</span>' +
+        '<button type="button" class="wbs-modal-btn" id="wbs-panel-size-reset">恢复默认</button>' +
+        '</div>' +
+        '<div class="wbs-pcard-sub">拖动面板顶部边缘可调整高度。</div>' +
+        '</div>');
       wireThemePane();
+      var panelSizeReset = typeof themePane.querySelector === 'function'
+        ? themePane.querySelector('#wbs-panel-size-reset') : null;
+      if (panelSizeReset && typeof resetPanelHeight === 'function') panelSizeReset.addEventListener('click', resetPanelHeight);
+      if (typeof syncPanelSizeCard === 'function') syncPanelSizeCard();
       if (!codeBuddyTheme) applyAvatar();
     }
     // 增强 pane（构建：决策弹窗 + 开发者工具[默认隐藏，连点标题5次呼出]）
@@ -12395,13 +12402,6 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
             '</div>' +
           '</div>' +
         '</div>' +
-        '<div class="wbs-pcard wbs-settings-card wbs-panel-size-card" id="wbs-panel-size-card" style="display:none">' +
-          '<div class="wbs-settings-row">' +
-            '<span class="wbs-pcard-title">面板高度</span>' +
-            '<button type="button" class="wbs-modal-btn" id="wbs-panel-size-reset">恢复默认</button>' +
-          '</div>' +
-          '<div class="wbs-pcard-sub">拖动面板顶部边缘可调整高度。</div>' +
-        '</div>' +
         (WBS_PLATFORM === 'win32' && WBS_PROFILE_IS_AI ?
           '<div class="wbs-pcard wbs-settings-card wbs-rendering-card">' +
             '<div class="wbs-settings-row"><label class="wbs-pcard-title" for="wbs-software-rendering">软件渲染（闪屏兼容）</label>' +
@@ -12497,9 +12497,6 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       wireTelemetrySettings();
       wireClientLaunchSettings();
       wireClientTempCleanup();
-      var panelSizeReset = aboutPane.querySelector('#wbs-panel-size-reset');
-      if (panelSizeReset) panelSizeReset.addEventListener('click', resetPanelHeight);
-      syncPanelSizeCard();
       acRenderMonitorLogModal();
       // 自动更新：检查 + 红点 + 更新卡片
       checkForUpdate();
