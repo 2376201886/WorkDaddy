@@ -44,9 +44,8 @@ if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
 fi
 PROFILE="${WORKDADDY_BUILD_PROFILE:-}"
 if [ -z "$PROFILE" ]; then
-  # Windows 只交付 WorkDaddy / WorkDaddy AI（有对应 Setup 安装器）；CodeDaddy 没有
-  # Windows 安装器，默认不再生成 CodeDaddy 暂存 ZIP，避免残留 *-win64.zip 污染发布目录。
-  for profile in workbuddy-cn workbuddy-ai; do
+  # Windows 交付四个 profile：WorkDaddy / WorkDaddy AI / CodeDaddy CN / CodeDaddy。
+  for profile in workbuddy-cn workbuddy-ai codebuddy-cn codebuddy-intl; do
     WORKDADDY_BUILD_PROFILE="$profile" bash "$0"
   done
   exit 0

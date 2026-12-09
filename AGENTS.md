@@ -114,14 +114,14 @@ The queue item's 暂存提示词 tag is rendered by `syncQueueTags` (in `scripts
 - A release version must be identical in the package filename, macOS `Info.plist` (`CFBundleShortVersionString`/`CFBundleVersion`), and the packaged `scripts/daemon.js` `DAEMON_VERSION`. A package named `1.0.10` that runs daemon code reporting `1.0.6` is invalid.
 - Update availability has one source of truth: compare the latest GitHub or cached release version with the running `DAEMON_VERSION` every time. Never persist or trust a cached `hasUpdate` decision across daemon versions, and clear any existing update card/red dot when no newer version exists.
 - Build scripts must always rewrite the staged daemon version from the release `VERSION`; never rely on the version embedded in the reusable `WorkDaddy.app` shell or on a conditional test-only override.
-- Windows releases include two profile-specific `Setup.exe` files and two `*-Portable-<VERSION>.zip` files. The `*-win64.zip` inputs are temporary staging and must be removed before publication. Portable ZIPs use the native launcher, keep account data under `%APPDATA%\WorkDaddy`, and do not run the installer-style updater; historical ZIP updater compatibility remains unchanged for installed editions.
+- Windows releases include four profile-specific `Setup.exe` files and four `*-Portable-<VERSION>.zip` files. The `*-win64.zip` inputs are temporary staging and must be removed before publication. Portable ZIPs use the native launcher, keep account data under `%APPDATA%\WorkDaddy`, and do not run the installer-style updater; historical ZIP updater compatibility remains unchanged for installed editions.
 - Before publishing or handing off a package, inspect the actual DMG/Setup.exe payload and record the daemon version, app metadata version, profile branding, and required update scripts. Do not infer package correctness from the filename alone.
 - The repair prompt `安装失败自主解决提示词.txt` may remain in the source tree for the user-initiated repair-agent flow, but it must not be copied into Windows Setup.exe payloads or macOS release staging directories. Release verification must confirm that the prompt is absent from the deliverable.
 - The updater must reject an artifact whose internal daemon version does not match the GitHub release target, and must leave a local diagnostic trail showing the selected asset, expected version, internal version, and installation attempt ID.
 
 ## Windows Packaging Runbook
 
-Use this exact flow for a Windows release. The two client packages are built from the same source tree, but each is staged with its own profile, installation directory, daemon port, desktop shortcut, and WorkBuddy executable name.
+Use this exact flow for a Windows release. The four client packages are built from the same source tree, but each is staged with its own profile, installation directory, daemon port, desktop shortcut, and client executable name.
 
 1. Start from the requested source commit/branch and confirm the working tree. Do not silently change the release version in `scripts/daemon.js` when producing a fixed-version package; pass the requested version explicitly to the release script. Before building, remove only existing `release/windows/*-Setup-*.exe` and `release/windows/*-Portable-*.zip` files if the request is to replace all release artifacts; keep unrelated files outside that directory untouched.
 
@@ -144,25 +144,29 @@ Use this exact flow for a Windows release. The two client packages are built fro
    if ($p.ExitCode -ne 0) { throw "Windows build failed: $($p.ExitCode)" }
    ```
 
-   `build-win-release.ps1` must build both `workbuddy-cn` and `workbuddy-ai`. `build-win-zip.sh` creates a staging ZIP; `build-win-installer.ps1` validates its version/profile, compiles Setup.exe, then renames it to the Portable ZIP. Do not hand-copy scripts into an old installer directory.
+   `build-win-release.ps1` must build all four profiles: `workbuddy-cn`, `workbuddy-ai`, `codebuddy-cn`, and `codebuddy-intl`. `build-win-zip.sh` creates a staging ZIP; `build-win-installer.ps1` validates its version/profile, compiles Setup.exe, then renames it to the Portable ZIP. Do not hand-copy scripts into an old installer directory.
 
 3. Deliver only these files (replace `<VERSION>` with the requested release version):
 
    ```text
    release/windows/WorkDaddy-Setup-<VERSION>.exe
    release/windows/WorkDaddy-AI-Setup-<VERSION>.exe
+   release/windows/CodeDaddy-CN-Setup-<VERSION>.exe
+   release/windows/CodeDaddy-Setup-<VERSION>.exe
    release/windows/WorkDaddy-Portable-<VERSION>.zip
    release/windows/WorkDaddy-AI-Portable-<VERSION>.zip
+   release/windows/CodeDaddy-CN-Portable-<VERSION>.zip
+   release/windows/CodeDaddy-Portable-<VERSION>.zip
    ```
 
-   Remove all generated `WorkDaddy-<VERSION>-win64.zip`, `WorkDaddy-AI-<VERSION>-win64.zip`, stale Setup/Portable artifacts from other versions, build logs, temporary verification directories, and `release/.cache` before handoff or publication. Only the `*-win64.zip` files are staging inputs. Confirm that `安装失败自主解决提示词.txt` is absent from all four payloads.
+   Remove all generated `*-<VERSION>-win64.zip`, stale Setup/Portable artifacts from other versions, build logs, temporary verification directories, and `release/.cache` before handoff or publication. Only the `*-win64.zip` files are staging inputs. Confirm that `安装失败自主解决提示词.txt` is absent from all eight payloads.
 
-4. Inspect the actual Setup.exe and Portable ZIP payloads, not just their filenames. Run `innounp -t` on both Setup files and extract both ZIPs; verify all of the following for each profile:
+4. Inspect the actual Setup.exe and Portable ZIP payloads, not just their filenames. Run `innounp -t` on each Setup file and extract each ZIP; verify all of the following for each profile:
 
    - `scripts/runtime/node/node.exe` exists.
    - `scripts/daemon.js` reports the requested `<VERSION>`.
    - `scripts/win-launcher.js`, `scripts/watchdog.js`, and the required PowerShell scripts are present.
-   - CN uses `workbuddy-cn`, `47832`, `9222` as its defaults; AI uses `workbuddy-ai`, `47833`, `9223`.
+   - WorkDaddy CN uses `workbuddy-cn`, `47832`, `9222`; WorkDaddy AI uses `workbuddy-ai`, `47833`, `9223`; CodeDaddy CN uses `codebuddy-cn`, `47834`, `9224`; CodeDaddy uses `codebuddy-intl`, `47835`, `9225`.
    - The extracted `scripts/inject.js` keeps the platform placeholder unquoted (`var WBS_PLATFORM = __WBS_PLATFORM__;`) so daemon replacement with `JSON.stringify(process.platform)` produces the correct `"win32"` value. Confirm the Windows path contains the auto-open installer flow and does not enter the macOS reboot progress branch.
    - The package contains no `安装失败自主解决提示词.txt` and no temporary ZIP.
    - The ZIP root contains `WorkDaddy.portable`, `WorkDaddyLauncher.exe`, `Start-WorkDaddy.cmd`, and `Stop-WorkDaddy.cmd`, but no Install/Uninstall commands. The Setup payload contains no portable marker.

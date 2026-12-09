@@ -553,8 +553,9 @@ const primaryAccountStore = createPrimaryAccountStore(DATA_DIR, (uid) => fs.exis
 // 1.2.93：CodeDaddy 5.x 会话大小改按原生 projects 转录统计；README 移除社区支持并更新 Star History。
 // 1.2.94：账号读取跳过空的 account 占位对象，继续回退 allAccounts（WorkBuddy 5.12.x）。
 // 1.2.95：恢复 Gitee 镜像更新降级源（Ghost47/WorkDaddy），README 增加镜像入口。
-const DAEMON_VERSION = '1.2.95';
-const DAEMON_BUILD_ID = 'release-1.2.95-gitee-fallback';
+// 1.2.96：Windows 发布补齐 CodeDaddy CN / CodeDaddy 的 Setup.exe 与 Portable ZIP。
+const DAEMON_VERSION = '1.2.96';
+const DAEMON_BUILD_ID = 'release-1.2.96-windows-codedaddy-packages';
 const usageReporter = createUsageReporter({ profile: PROFILE.id, version: DAEMON_VERSION });
 configureAutomationRuntime({version: DAEMON_VERSION, profileId: PROFILE.id, platform: process.platform});
 const automationDiscovery = createAutomationDiscovery({

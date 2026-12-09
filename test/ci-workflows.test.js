@@ -63,6 +63,19 @@ test('the legacy Windows-only workflow is removed', () => {
   assert.equal(fs.existsSync(path.join(root, '.github', 'workflows', 'build-win.yml')), false);
 });
 
+test('Windows release builds all four profiles and uploads eight packages', () => {
+  const build = workflow('build.yml');
+  assert.match(build, /foreach \(\$profile in @\('workbuddy-cn', 'workbuddy-ai', 'codebuddy-cn', 'codebuddy-intl'\)\)/);
+  for (const name of [
+    'WorkDaddy-Setup', 'WorkDaddy-AI-Setup', 'CodeDaddy-CN-Setup', 'CodeDaddy-Setup',
+    'WorkDaddy-Portable', 'WorkDaddy-AI-Portable', 'CodeDaddy-CN-Portable', 'CodeDaddy-Portable',
+  ]) {
+    assert.ok(build.includes(name + '-$version'), `Windows 产物清单缺少 ${name}`);
+    assert.ok(build.includes('release/windows/' + name + '-*.'),
+      `Windows artifacts 上传缺少 ${name}`);
+  }
+});
+
 test('READMEs state the continuation and carry no sponsor blocks', () => {
   for (const name of ['README.md', 'README_en.md', 'README_ja.md']) {
     const text = fs.readFileSync(path.join(root, name), 'utf8');

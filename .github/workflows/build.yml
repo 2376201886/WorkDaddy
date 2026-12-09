@@ -239,7 +239,7 @@ jobs:
             (Select-String -Path scripts\daemon.js -Pattern "const DAEMON_VERSION = '([^']+)'").Matches[0].Groups[1].Value
           }
           $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
-          foreach ($profile in @('workbuddy-cn', 'workbuddy-ai')) {
+          foreach ($profile in @('workbuddy-cn', 'workbuddy-ai', 'codebuddy-cn', 'codebuddy-intl')) {
             powershell.exe -NoLogo -NoProfile -ExecutionPolicy RemoteSigned `
               -File .\scripts\build-win-installer.ps1 -IsccPath $iscc -Profile $profile -Version $version
             if ($LASTEXITCODE -ne 0) { throw "$profile Setup.exe 构建失败: $LASTEXITCODE" }
@@ -254,14 +254,21 @@ jobs:
           }
           $expected = @(
             "WorkDaddy-Setup-$version.exe", "WorkDaddy-AI-Setup-$version.exe",
-            "WorkDaddy-Portable-$version.zip", "WorkDaddy-AI-Portable-$version.zip"
+            "CodeDaddy-CN-Setup-$version.exe", "CodeDaddy-Setup-$version.exe",
+            "WorkDaddy-Portable-$version.zip", "WorkDaddy-AI-Portable-$version.zip",
+            "CodeDaddy-CN-Portable-$version.zip", "CodeDaddy-Portable-$version.zip"
           )
           $actual = @(Get-ChildItem -LiteralPath release\windows -File | ForEach-Object Name)
           if (@(Compare-Object $expected $actual).Count -ne 0) {
             throw "Windows 发行产物不匹配: $($actual -join ', ')"
           }
-          foreach ($profile in @('workbuddy-cn', 'workbuddy-ai')) {
-            $name = if ($profile -eq 'workbuddy-ai') { 'WorkDaddy-AI' } else { 'WorkDaddy' }
+          foreach ($profile in @('workbuddy-cn', 'workbuddy-ai', 'codebuddy-cn', 'codebuddy-intl')) {
+            $name = switch ($profile) {
+              'workbuddy-ai' { 'WorkDaddy-AI' }
+              'codebuddy-cn' { 'CodeDaddy-CN' }
+              'codebuddy-intl' { 'CodeDaddy' }
+              default { 'WorkDaddy' }
+            }
             $extract = Join-Path $env:RUNNER_TEMP ("portable-$profile")
             Expand-Archive -LiteralPath "release\windows\$name-Portable-$version.zip" -DestinationPath $extract -Force
             foreach ($file in @('WorkDaddy.portable', 'Start-WorkDaddy.cmd', 'Stop-WorkDaddy.cmd', 'WorkDaddyLauncher.exe', 'scripts\runtime\node\node.exe')) {
@@ -284,8 +291,12 @@ jobs:
             release/linux/*.deb
             release/windows/WorkDaddy-Setup-*.exe
             release/windows/WorkDaddy-AI-Setup-*.exe
+            release/windows/CodeDaddy-CN-Setup-*.exe
+            release/windows/CodeDaddy-Setup-*.exe
             release/windows/WorkDaddy-Portable-*.zip
             release/windows/WorkDaddy-AI-Portable-*.zip
+            release/windows/CodeDaddy-CN-Portable-*.zip
+            release/windows/CodeDaddy-Portable-*.zip
           if-no-files-found: error
           retention-days: 14
 
