@@ -6,7 +6,7 @@
 > 本机回环 CDP 注入 · 不改官方安装包。
 
 一个基于 **Chrome DevTools Protocol (CDP)** 的 [WorkBuddy](https://www.workbuddy.cn/)、[WorkBuddy AI](https://www.workbuddy.ai/)、[CodeBuddy CN](https://www.codebuddy.cn/) 和 [CodeBuddy](https://www.codebuddy.ai/) 桌面端增强工具。
-CodeBuddy 支持范围为 **Electron 智能体窗口**，不包含 VS Code 编辑器模式的增强面板。通过本机调试接口连接运行中的客户端，不修改官方安装包或签名。
+CodeBuddy 支持范围为 **Electron 客户端窗口**；聊天输入区位于独立 webview，输入框内的暂存、快捷短语等增强不适用。通过本机调试接口连接运行中的客户端，不修改官方安装包或签名。
 
 ![License](https://img.shields.io/badge/license-AGPL--3.0-blueviolet)
 ![Platform](https://img.shields.io/badge/platform-macOS%2011%2B%20%7C%20Windows%2010%2F11%20%7C%20Linux-lightgrey)
@@ -50,7 +50,7 @@ CodeBuddy 支持范围为 **Electron 智能体窗口**，不包含 VS Code 编�
 | CodeBuddy CN 国内版（Electron） | CodeDaddy CN | `codebuddy-cn`   |
 | CodeBuddy 国际版（Electron）    | CodeDaddy    | `codebuddy-intl` |
 
-- 请注意：CodeBuddy 不展示「增强」页；「主题」页仅提供悬浮机器人设置。
+- 请注意：CodeBuddy 不展示「增强」页；「主题」页提供主题外观、悬浮机器人设置，自定义面板高度后可恢复默认。
 
 
 
@@ -144,10 +144,10 @@ Linux 发布包面向 Ubuntu / Debian `amd64` 和 `arm64`，内置对应架构�
 2. 在下载目录安装选中的包，例如：
 
    ```bash
-   sudo apt install ./CodeDaddy-CN_1.2.9_amd64.deb
+   sudo apt install ./CodeDaddy-CN_1.3.1_amd64.deb
    ```
 
-3. 从应用菜单启动对应品牌的应用。首次启动会准备数据目录并启动后台服务；随后按提示开启客户端 CDP。CodeBuddy 请进入 Electron 智能体窗口。
+3. 从应用菜单启动对应品牌的应用。首次启动会准备数据目录并启动后台服务；随后按提示开启客户端 CDP。CodeBuddy 请打开其 Electron 客户端窗口。
 
 四款包可以同时安装，互不覆盖，默认不设置开机自启。没有应用菜单时，可运行对应入口：
 
@@ -207,9 +207,9 @@ WBSWITCH_PROFILE=codebuddy-intl bash scripts/relaunch-with-cdp.sh
 macOS 发布四款 DMG；Linux 为四款客户端分别提供 `amd64`、`arm64` DEB；Windows 构建脚本为四款客户端生成 Setup.exe 和 Portable ZIP。具体可下载的平台与版本以 [Releases](../../releases) 中的资产为准。
 
 ```bash
-WORKDADDY_BUILD_VERSION=1.2.9 bash scripts/build-mac-dmg.sh
-WORKDADDY_BUILD_VERSION=1.2.9 WORKDADDY_BUILD_ARCH=amd64 bash scripts/build-linux-deb.sh
-WORKDADDY_BUILD_VERSION=1.2.9 WORKDADDY_BUILD_ARCH=arm64 bash scripts/build-linux-deb.sh
+WORKDADDY_BUILD_VERSION=1.3.1 bash scripts/build-mac-dmg.sh
+WORKDADDY_BUILD_VERSION=1.3.1 WORKDADDY_BUILD_ARCH=amd64 bash scripts/build-linux-deb.sh
+WORKDADDY_BUILD_VERSION=1.3.1 WORKDADDY_BUILD_ARCH=arm64 bash scripts/build-linux-deb.sh
 ```
 
 macOS 可用 `WORKDADDY_BUILD_PROFILE` 指定上表中的单个 profile。Windows Portable ZIP 可直接使用；`*-win64.zip` 仅为安装器构建的临时输入，不作为发布包。
@@ -245,9 +245,9 @@ macOS 可用 `WORKDADDY_BUILD_PROFILE` 指定上表中的单个 profile。Window
 
 1. **不修改 WorkBuddy 二进制**：用 `launcher` 启动 WorkBuddy 时多带一个 `--remote-debugging-port=9222` 参数，**二进制与签名原封不动**。
 2. **守护进程通过 CDP 连接 WorkBuddy**：监听登录/认证网络事件 + 文件监听兜底，每次登录/刷新令牌都把当前登录信息按 `account.uid` 备份到稳定目录。
-3. **注入界面组件**：`Runtime.evaluate` 把 `inject.js` 推到渲染进程执行，在右下角渲染机器人按钮和多标签页面板（账号 / 主题 / 会话 / 模型 / 增强 / 自动化 / 电脑 / 关于 / 设置），按客户端能力显示，CodeBuddy 隐藏「增强」。
+3. **注入界面组件**：`Runtime.evaluate` 把 `inject.js` 推到渲染进程执行，在右下角渲染机器人按钮和多标签页面板（账号 / 主题 / 会话 / 模型 / 增强 / 自动化 / 电脑 / 关于），按客户端能力显示，CodeBuddy 隐藏「增强」。
 4. **本地 HTTP API**：daemon 在 `127.0.0.1:47832` 起服务，组件通过 fetch 调用（账号切换、主题应用、成长进度查询、决策弹窗开关、休眠控制等）。
-5. **数据边界清晰**：账号备份和本地配置保存在本机；按功能访问 WorkBuddy 官方 API 或 CodeBuddy 官方 API（登录、积分）和 GitHub Releases（更新检查），显式执行模型连通测试时会向你配置的模型服务发送请求及对应 API Key；脱敏错误诊断默认开启，可在「关于」页关闭。
+5. **数据边界清晰**：账号备份和本地配置保存在本机；按功能访问 WorkBuddy 官方 API 或 CodeBuddy 官方 API（登录、积分）和 GitHub / Gitee Releases（更新检查），显式执行模型连通测试时会向你配置的模型服务发送请求及对应 API Key；脱敏错误诊断默认开启，可在「关于」页关闭。
 
 > 为什么用 CDP 而不是官方插件机制：直接面向运行中的应用实例，事件级感知登录变化，
 > 主动注入界面与样式补丁，**官方升级 WorkBuddy 后只要界面没大改就照常工作**。
@@ -263,14 +263,13 @@ WorkBuddy / CodeBuddy Electron 窗口右下角的机器人按钮 → 弹出面�
 | Tab     | 能做什么                                                                            |
 | ------- | ------------------------------------------------------------------------------- |
 | **账号**  | 查看账号数、积分、模型频率限制与预计解封时间、当日签到状态、连续活跃天数、成长任务进度及 Buddy 旅行状态；切换、删除或登录新账号，并加密导入导出账号备份 |
-| **主题**  | WorkBuddy：接管主题并选择六种外观（含跟随系统），管理壁纸、头像和背景；CodeBuddy：黑白悬浮机器人设置                          |
+| **主题**  | WorkBuddy：接管主题并选择六种外观（含跟随系统），管理壁纸、头像和背景；CodeBuddy：主题外观、黑白悬浮机器人设置；自定义面板高度后可恢复默认                          |
 | **会话**  | 按账号和时间筛选会话，批量复制或删除，并设置会话 / 工作空间在切换账号时自动复制                                       |
 | **模型**  | 管理当前模型和备选模型，支持备份、复制、编辑、启用、连通测试及批量删除                                             |
 | **增强**  | 配置权限免打扰、异常中断自动续接、会话分支、暂存提示词和快捷短语                                                |
 | **自动化** | 从 GitHub / Gitee 发现并导入任务、让 WorkBuddy 创建任务，管理触发方式与运行日志，以及 JSON / ZIP 导出          |
 | **电脑**  | 允许或持续禁止休眠，也可在所有 AI 任务结束后自动恢复休眠                                                  |
-| **关于**  | 查看版本和项目说明、检查并安装更新、控制脱敏错误诊断                                                      |
-| **设置**  | 选择中文或英语；首次打开按系统语言匹配，未匹配时使用英语                                                    |
+| **关于**  | 查看版本和项目说明、检查并安装更新、控制脱敏错误诊断，以及选择中文或英语                                                    |
 
 **输入框插件（仅 WorkBuddy / WorkBuddy AI）**：在「增强」页分别开启「暂存提示词」和「快捷短语」后，输入框操作栏会显示对应按钮。
 暂存提示词可把当前草稿（文字、图片、文件、引用等**完整原样**）加入 WorkBuddy 自带的待发送队列，并暂停自动发送；
@@ -311,7 +310,7 @@ WorkBuddy / CodeBuddy Electron 窗口右下角的机器人按钮 → 弹出面�
 
 ## 安全与隐私
 
-- **本地数据优先**：账号备份、主题和本地配置不会在后台上传；登录、积分等功能会访问 WorkBuddy 官方 API 或 CodeBuddy 官方 API，自动更新会访问 GitHub Releases；显式执行模型连通测试时，会向你配置的第三方模型地址发送请求及对应 API Key。
+- **本地数据优先**：账号备份、主题和本地配置不会在后台上传；登录、积分等功能会访问 WorkBuddy 官方 API 或 CodeBuddy 官方 API，自动更新会访问 GitHub / Gitee Releases；显式执行模型连通测试时，会向你配置的第三方模型地址发送请求及对应 API Key。
 - **发送错误诊断默认开启**：关于页的「发送错误诊断」开关同时控制 Sentry 远程错误诊断和本地脱敏渲染器日志，帮助定位版本和兼容性问题；处理内容经过脱敏、截断，远程上报不包含账号、会话内容、Token 或 API Key。随时可以在关于页关闭；`WORKDADDY_TELEMETRY=0`/`1` 可作为启动时的明确关闭/开启覆盖。
 
 独立的 `SECURITY.md` 可补充完整威胁模型；未提供时，本节即为安全与隐私说明。
@@ -329,6 +328,8 @@ WorkBuddy / CodeBuddy Electron 窗口右下角的机器人按钮 → 弹出面�
 ---
 
 ## Star History
+
+> Star History 仅统计迁移后的 Ghost64847/WorkDaddy；原仓库已删除，历史 Star 无法合并。
 
 <a href="https://www.star-history.com/?repos=ghost64847%2Fworkdaddy&type=date&legend=top-left">
  <picture>

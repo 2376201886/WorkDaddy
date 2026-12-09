@@ -6,7 +6,7 @@
 > Local loopback CDP injection · the official installation is never modified.
 
 A desktop enhancement tool for [WorkBuddy](https://www.workbuddy.cn/), [WorkBuddy AI](https://www.workbuddy.ai/), [CodeBuddy CN](https://www.codebuddy.cn/), and [CodeBuddy](https://www.codebuddy.ai/), built on **Chrome DevTools Protocol (CDP)**.
-CodeBuddy support targets its **Electron agent window**, not the VS Code editor mode. Local debugging interfaces connect to the running client without modifying its official installation or signature.
+CodeBuddy support targets its **Electron client window**; the chat composer runs in a separate webview, so composer-only enhancements such as prompt stashing and quick phrases are not available. Local debugging interfaces connect to the running client without modifying its official installation or signature.
 
 ![License](https://img.shields.io/badge/license-AGPL--3.0-blueviolet)
 ![Platform](https://img.shields.io/badge/platform-macOS%2011%2B%20%7C%20Windows%2010%2F11%20%7C%20Linux-lightgrey)
@@ -28,7 +28,7 @@ CodeBuddy support targets its **Electron agent window**, not the VS Code editor 
 | CodeBuddy CN mainland (Electron) | CodeDaddy CN | `codebuddy-cn` |
 | CodeBuddy international (Electron) | CodeDaddy | `codebuddy-intl` |
 
-- Note: CodeBuddy does not show the Enhance page; its Theme page only provides floating robot settings.
+- Note: CodeBuddy does not show the Enhance page; its Theme page provides native theme appearance, floating robot settings, and panel-height restore.
 
 ## Preview
 
@@ -127,10 +127,10 @@ Ubuntu / Debian packages are available for `amd64` and `arm64`, with a matching 
 2. Install it from your download directory, for example:
 
    ```bash
-   sudo apt install ./CodeDaddy-CN_1.2.9_amd64.deb
+   sudo apt install ./CodeDaddy-CN_1.3.1_amd64.deb
    ```
 
-3. Launch the matching brand from the application menu and follow the instructions to enable CDP. For CodeBuddy, open its Electron agent window.
+3. Launch the matching brand from the application menu and follow the instructions to enable CDP. For CodeBuddy, open its Electron client window.
 
 All four packages can coexist and do not enable login autostart by default. Without an application menu, use the matching entry point:
 
@@ -172,9 +172,9 @@ WBSWITCH_PROFILE=codebuddy-intl bash scripts/relaunch-with-cdp.sh
 The release scripts build four DMGs for macOS, four DEBs per architecture for Linux, and a Setup.exe plus a Portable ZIP per client for Windows. Available downloads depend on the assets attached to each [Release](../../releases).
 
 ```bash
-WORKDADDY_BUILD_VERSION=1.2.9 bash scripts/build-mac-dmg.sh
-WORKDADDY_BUILD_VERSION=1.2.9 WORKDADDY_BUILD_ARCH=amd64 bash scripts/build-linux-deb.sh
-WORKDADDY_BUILD_VERSION=1.2.9 WORKDADDY_BUILD_ARCH=arm64 bash scripts/build-linux-deb.sh
+WORKDADDY_BUILD_VERSION=1.3.1 bash scripts/build-mac-dmg.sh
+WORKDADDY_BUILD_VERSION=1.3.1 WORKDADDY_BUILD_ARCH=amd64 bash scripts/build-linux-deb.sh
+WORKDADDY_BUILD_VERSION=1.3.1 WORKDADDY_BUILD_ARCH=arm64 bash scripts/build-linux-deb.sh
 ```
 
 For macOS, use `WORKDADDY_BUILD_PROFILE` with any profile from the table above to build a single client. Windows Portable ZIPs are usable release downloads; `*-win64.zip` files are temporary installer build inputs.
@@ -211,9 +211,9 @@ The diagram uses mainland WorkBuddy as an example. In the profile order shown ab
 
 1. **Unmodified WorkBuddy binaries:** the launcher adds `--remote-debugging-port=9222` when starting WorkBuddy. Its binary and signature remain intact.
 2. **CDP connection:** the daemon watches login and authentication network events, with a file watcher as a fallback. Login and token refresh events back up the current account to a stable local directory using `account.uid`.
-3. **Injected UI:** `Runtime.evaluate` runs `inject.js` in the renderer, adding the robot button and the Accounts, Theme, Sessions, Models, Enhance, Automation, Computer, About, and Settings pages according to client capabilities. CodeBuddy hides Enhance.
+3. **Injected UI:** `Runtime.evaluate` runs `inject.js` in the renderer, adding the robot button and the Accounts, Theme, Sessions, Models, Enhance, Automation, Computer, and About pages according to client capabilities. CodeBuddy hides Enhance.
 4. **Local HTTP API:** the daemon listens on `127.0.0.1:47832`. The panel uses it for account switching, themes, check-ins, permission prompts, sleep control, and other features.
-5. **Data boundaries:** account backups and configuration stay local. Login and credit features call the corresponding client’s official APIs; update checks call GitHub Releases. Explicit model connectivity tests send requests and the corresponding API key to the model service you configured. Redacted error diagnostics are enabled by default and can be turned off in **About**.
+5. **Data boundaries:** account backups and configuration stay local. Login and credit features call the corresponding client’s official APIs; update checks call GitHub / Gitee Releases. Explicit model connectivity tests send requests and the corresponding API key to the model service you configured. Redacted error diagnostics are enabled by default and can be turned off in **About**.
 
 > Why CDP instead of an official plugin system? It connects directly to the running app, detects authentication changes, and injects the panel and style patches. WorkBuddy updates generally remain compatible as long as its interface does not change substantially.
 
@@ -228,14 +228,13 @@ Click the robot button in the lower-right corner of WorkBuddy or the CodeBuddy E
 | Tab            | Purpose                                                                                                                                   |
 | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
 | **Accounts**   | View account counts, credits, model rate limits and estimated reset times, daily check-in status, consecutive active days, growth progress, and Buddy travel status; switch, delete, or add accounts; import/export encrypted backups               |
-| **Theme**      | WorkBuddy: manage six themes (including follow system), wallpapers, avatars, blur, and overlays. CodeBuddy: black or white floating robot settings     |
+| **Theme**      | WorkBuddy: manage six themes (including follow system), wallpapers, avatars, blur, and overlays. CodeBuddy: native theme appearance and black or white floating robot settings; restore a custom panel height     |
 | **Sessions**   | Filter by account and date, copy or delete in bulk, and configure automatic session or workspace copying when switching accounts          |
 | **Models**     | Manage current and alternative models, including backups, copying, editing, enabling, connectivity tests, and bulk deletion               |
 | **Enhance**    | Configure quiet approvals, auto-continue, session branching, prompt stashing, and quick phrases                                                              |
 | **Automation** | Discover and import tasks from public repositories, create and manage tasks, configure event or scheduled triggers, inspect run logs, stop running tasks, and export JSON or ZIP files |
 | **Computer**   | Allow or prevent sleep, or restore normal sleep after all AI tasks finish                                                                 |
-| **About**      | View version and project information, check for and install updates, and control redacted error diagnostics                               |
-| **Settings**   | Choose Chinese or English; the first launch follows the system language and falls back to English                                         |
+| **About**      | View version and project information, check for and install updates, control redacted error diagnostics, and choose Chinese or English       |
 
 **Composer tools (WorkBuddy / WorkBuddy AI only):** enable **Stash prompts** and **Quick phrases** separately in **Enhance** to show their composer toolbar buttons. Stashing adds the current draft to WorkBuddy's own message queue with text, images, files, and quotes **preserved**, and pauses automatic sending. The composer is then cleared. Queued content is kept per conversation and can be sent, edited, or deleted. Quick phrases can be created, edited, and managed in bulk in Enhance, then sent from the composer toolbar; sending does not delete them.
 
@@ -274,7 +273,7 @@ Current exports use your password, a fresh random salt, and AES-256-GCM encrypti
 
 ## Security and privacy
 
-- **Local data first:** account backups, themes, and local configuration are not uploaded in the background. Login and credit features access the corresponding client’s official APIs, and updates access GitHub Releases. Explicit model connectivity tests send requests and the corresponding API key to the third-party model service you configured.
+- **Local data first:** account backups, themes, and local configuration are not uploaded in the background. Login and credit features access the corresponding client’s official APIs, and updates access GitHub / Gitee Releases. Explicit model connectivity tests send requests and the corresponding API key to the third-party model service you configured.
 - **Error diagnostics are enabled by default:** the **Send error diagnostics** switch in About controls both remote Sentry error reporting and local redacted renderer logs to help diagnose version and compatibility issues. Reports are redacted and truncated; remote reports exclude accounts, session contents, tokens, and API keys. Turn diagnostics off at any time in About, or use `WORKDADDY_TELEMETRY=0` / `1` as an explicit startup override.
 
 A separate `SECURITY.md` may provide an expanded threat model; when it is not included, this section serves as the privacy and security overview.
@@ -292,6 +291,8 @@ This project is licensed under the **[GNU Affero General Public License v3.0](LI
 ---
 
 ## Star History
+
+> Star History only covers the post-migration Ghost64847/WorkDaddy repository; the original repository was deleted, so its historical stars cannot be merged.
 
 <a href="https://www.star-history.com/?repos=ghost64847%2Fworkdaddy&type=date&legend=top-left">
  <picture>

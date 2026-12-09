@@ -6,7 +6,7 @@
 > ローカルのループバックでの CDP インジェクション · 公式のインストールが変更されることはありません。
 
 **Chrome DevTools Protocol（CDP）** をもとに作られた、[WorkBuddy](https://www.workbuddy.cn/)、[WorkBuddy AI](https://www.workbuddy.ai/)、[CodeBuddy CN](https://www.codebuddy.cn/)、[CodeBuddy](https://www.codebuddy.ai/) 向けのデスクトップの拡張ツールです。
-CodeBuddy への対応は、VS Code のエディターのモードではなく、その **Electron のエージェントウィンドウ** を対象としています。ローカルのデバッグ用のインターフェースを使い、公式のインストールや署名を変更することなく、実行中のクライアントに接続します。
+CodeBuddy への対応は **Electron クライアントのウィンドウ** を対象としています。チャットの入力欄は独立した webview にあるため、プロンプトの退避や定型文など入力欄向けの拡張は利用できません。ローカルのデバッグ用のインターフェースを使い、公式のインストールや署名を変更することなく、実行中のクライアントに接続します。
 
 ![License](https://img.shields.io/badge/license-AGPL--3.0-blueviolet)
 ![Platform](https://img.shields.io/badge/platform-macOS%2011%2B%20%7C%20Windows%2010%2F11%20%7C%20Linux-lightgrey)
@@ -28,7 +28,7 @@ CodeBuddy への対応は、VS Code のエディターのモードではなく�
 | CodeBuddy CN（中国本土版、Electron） | CodeDaddy CN | `codebuddy-cn` |
 | CodeBuddy（国際版、Electron） | CodeDaddy | `codebuddy-intl` |
 
-- 注：CodeBuddy では Enhance のページは表示されず、Theme のページではフローティングロボットの設定だけが提供されます。
+- 注：CodeBuddy では Enhance のページは表示されず、Theme のページではテーマの外観、フローティングロボットの設定、カスタムしたパネルの高さの復元が提供されます。
 
 ## プレビュー
 
@@ -127,10 +127,10 @@ Ubuntu / Debian 向けのパッケージが `amd64` と `arm64` で提供され�
 2. ダウンロードしたディレクトリからインストールします。例：
 
    ```bash
-   sudo apt install ./CodeDaddy-CN_1.2.9_amd64.deb
+   sudo apt install ./CodeDaddy-CN_1.3.1_amd64.deb
    ```
 
-3. アプリケーションのメニューから対応するブランドを起動し、指示に従って CDP を有効にします。CodeBuddy の場合は、その Electron のエージェントウィンドウを開きます。
+3. アプリケーションのメニューから対応するブランドを起動し、指示に従って CDP を有効にします。CodeBuddy の場合は、その Electron クライアントのウィンドウを開きます。
 
 4 つのパッケージは共存でき、デフォルトではログイン時の自動起動は有効になりません。アプリケーションのメニューがない場合は、対応するエントリーポイントを使ってください：
 
@@ -172,9 +172,9 @@ WBSWITCH_PROFILE=codebuddy-intl bash scripts/relaunch-with-cdp.sh
 リリースのスクリプトは、macOS 向けに 4 つの DMG、Linux 向けにアーキテクチャごとに 4 つの DEB、Windows 向けにクライアントごとに Setup.exe とポータブル版の ZIP をビルドします。ダウンロードできるものは、各 [Release](../../releases) に添付されたアセットによって異なります。
 
 ```bash
-WORKDADDY_BUILD_VERSION=1.2.9 bash scripts/build-mac-dmg.sh
-WORKDADDY_BUILD_VERSION=1.2.9 WORKDADDY_BUILD_ARCH=amd64 bash scripts/build-linux-deb.sh
-WORKDADDY_BUILD_VERSION=1.2.9 WORKDADDY_BUILD_ARCH=arm64 bash scripts/build-linux-deb.sh
+WORKDADDY_BUILD_VERSION=1.3.1 bash scripts/build-mac-dmg.sh
+WORKDADDY_BUILD_VERSION=1.3.1 WORKDADDY_BUILD_ARCH=amd64 bash scripts/build-linux-deb.sh
+WORKDADDY_BUILD_VERSION=1.3.1 WORKDADDY_BUILD_ARCH=arm64 bash scripts/build-linux-deb.sh
 ```
 
 macOS では、上の表の任意のプロファイルを `WORKDADDY_BUILD_PROFILE` に指定すると、1 つのクライアントだけをビルドできます。Windows のポータブル版の ZIP はそのまま使えるリリースのダウンロードで、`*-win64.zip` のファイルはインストーラーのビルド用の一時的な入力です。
@@ -211,9 +211,9 @@ macOS では、上の表の任意のプロファイルを `WORKDADDY_BUILD_PROFI
 
 1. **変更されない WorkBuddy のバイナリ：** ランチャーは WorkBuddy を起動するときに `--remote-debugging-port=9222` を追加します。バイナリと署名はそのままです。
 2. **CDP の接続：** デーモンはログインと認証のネットワークのイベントを監視し、フォールバックとしてファイルの監視も行います。ログインとトークンの更新のイベントでは、`account.uid` を使って、現在のアカウントを安定したローカルのディレクトリにバックアップします。
-3. **注入される UI：** `Runtime.evaluate` がレンダラーで `inject.js` を実行し、クライアントの機能に応じて、ロボットのボタンと、Accounts、Theme、Sessions、Models、Enhance、Automation、Computer、About、Settings の各ページを追加します。CodeBuddy では Enhance は非表示になります。
+3. **注入される UI：** `Runtime.evaluate` がレンダラーで `inject.js` を実行し、クライアントの機能に応じて、ロボットのボタンと、Accounts、Theme、Sessions、Models、Enhance、Automation、Computer、About の各ページを追加します。CodeBuddy では Enhance は非表示になります。
 4. **ローカルの HTTP API：** デーモンは `127.0.0.1:47832` で待ち受けます。パネルは、アカウントの切り替え、テーマ、チェックイン、権限の確認、スリープの制御などの機能にこれを使います。
-5. **データの境界：** アカウントのバックアップと設定はローカルにとどまります。ログインとクレジットの機能は対応するクライアントの公式の API を呼び出し、更新の確認は GitHub Releases を呼び出します。明示的に行うモデルの接続テストでは、設定したモデルのサービスに、リクエストと対応する API キーを送信します。伏せ字にしたエラーの診断情報はデフォルトで有効になっており、**About** でオフにできます。
+5. **データの境界：** アカウントのバックアップと設定はローカルにとどまります。ログインとクレジットの機能は対応するクライアントの公式の API を呼び出し、更新の確認は GitHub / Gitee Releases を呼び出します。明示的に行うモデルの接続テストでは、設定したモデルのサービスに、リクエストと対応する API キーを送信します。伏せ字にしたエラーの診断情報はデフォルトで有効になっており、**About** でオフにできます。
 
 > なぜ公式のプラグインの仕組みではなく CDP なのか？CDP は実行中のアプリに直接接続し、認証の変化を検出し、パネルとスタイルのパッチを注入できるからです。WorkBuddy のインターフェースが大きく変わらない限り、WorkBuddy の更新とは一般に互換性が保たれます。
 
@@ -228,14 +228,13 @@ WorkBuddy または CodeBuddy の Electron のウィンドウの右下にある�
 | タブ            | 用途                                                                                                                                   |
 | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
 | **Accounts**   | アカウント数、クレジット、モデルのレート制限とリセットの見込み時刻、毎日のチェックインの状態、連続アクティブ日数、成長の進捗、Buddy の旅行の状態を表示します。アカウントの切り替え、削除、追加、暗号化されたバックアップのインポート/エクスポートを行えます               |
-| **Theme**      | WorkBuddy：6 種類のテーマ（システムに合わせるを含む）、壁紙、アバター、ぼかし、オーバーレイを管理します。CodeBuddy：黒または白のフローティングロボットの設定     |
+| **Theme**      | WorkBuddy：6 種類のテーマ（システムに合わせるを含む）、壁紙、アバター、ぼかし、オーバーレイを管理します。CodeBuddy：テーマの外観、黒または白のフローティングロボットの設定。カスタムしたパネルの高さを元に戻せます     |
 | **Sessions**   | アカウントと日付で絞り込み、一括でコピーまたは削除し、アカウントを切り替えるときのセッションやワークスペースの自動コピーを設定します          |
 | **Models**     | バックアップ、コピー、編集、有効化、接続テスト、一括削除を含め、現在のモデルと代替のモデルを管理します               |
 | **Enhance**    | 静かな承認、自動継続、セッションの分岐、プロンプトの退避、定型文を設定します                                                              |
 | **Automation** | 公開されているリポジトリからタスクを見つけてインポートし、タスクを作成・管理し、イベントやスケジュールのトリガーを設定し、実行ログを確認し、実行中のタスクを停止し、JSON や ZIP のファイルをエクスポートします |
 | **Computer**   | スリープを許可または禁止するか、すべての AI のタスクが終わったあとに通常のスリープに戻します                                                                 |
-| **About**      | バージョンとプロジェクトの情報を表示し、更新を確認してインストールし、伏せ字にしたエラーの診断情報を制御します                               |
-| **Settings**   | 中国語か英語を選びます。初回起動時はシステムの言語に従い、それ以外の場合は英語になります                                         |
+| **About**      | バージョンとプロジェクトの情報を表示し、更新を確認してインストールし、伏せ字にしたエラーの診断情報を制御し、中国語か英語を選びます       |
 
 **入力欄のツール（WorkBuddy / WorkBuddy AI のみ）：** 入力欄のツールバーのボタンを表示するには、**Enhance** で **Stash prompts** と **Quick phrases** をそれぞれ有効にします。退避すると、テキスト、画像、ファイル、引用を **保ったまま**、現在の下書きが WorkBuddy 自身のメッセージのキューに追加され、自動送信が一時停止されます。その後、入力欄は空になります。キューに入った内容は会話ごとに保持され、送信、編集、削除ができます。定型文は Enhance で作成、編集、一括管理し、入力欄のツールバーから送信できます。送信しても定型文は削除されません。
 
@@ -274,7 +273,7 @@ Accounts のページの右上にある **Export** と **Import** を使いま�
 
 ## セキュリティとプライバシー
 
-- **ローカルのデータを優先：** アカウントのバックアップ、テーマ、ローカルの設定が、バックグラウンドでアップロードされることはありません。ログインとクレジットの機能は対応するクライアントの公式の API に、更新は GitHub Releases にアクセスします。明示的に行うモデルの接続テストでは、設定したサードパーティのモデルのサービスに、リクエストと対応する API キーを送信します。
+- **ローカルのデータを優先：** アカウントのバックアップ、テーマ、ローカルの設定が、バックグラウンドでアップロードされることはありません。ログインとクレジットの機能は対応するクライアントの公式の API に、更新は GitHub / Gitee Releases にアクセスします。明示的に行うモデルの接続テストでは、設定したサードパーティのモデルのサービスに、リクエストと対応する API キーを送信します。
 - **エラーの診断情報はデフォルトで有効：** About の **Send error diagnostics** のスイッチは、リモートの Sentry へのエラー報告と、ローカルの伏せ字にしたレンダラーのログの両方を制御し、バージョンや互換性の問題の診断に役立てます。報告は伏せ字にされ、切り詰められます。リモートの報告には、アカウント、セッションの内容、トークン、API キーは含まれません。診断情報は About でいつでもオフにでき、起動時に明示的に上書きするには `WORKDADDY_TELEMETRY=0` / `1` を使います。
 
 別途 `SECURITY.md` で、より詳しい脅威モデルを提供する場合があります。それが含まれていない場合は、このセクションがプライバシーとセキュリティの概要となります。
@@ -292,6 +291,8 @@ Accounts のページの右上にある **Export** と **Import** を使いま�
 ---
 
 ## Star History
+
+> Star History は移行後の Ghost64847/WorkDaddy のみを対象としています。元のリポジトリは削除済みのため、過去の Star は統合できません。
 
 <a href="https://www.star-history.com/?repos=ghost64847%2Fworkdaddy&type=date&legend=top-left">
  <picture>
