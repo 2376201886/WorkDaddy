@@ -122,7 +122,7 @@ The queue item's 暂存提示词 tag is rendered by `syncQueueTags` (in `scripts
 ### Versioning (SemVer)
 
 - `DAEMON_VERSION`, release tags, package filenames, `Info.plist`, and installer metadata follow SemVer 2.0.0: `MAJOR.MINOR.PATCH`, numeric identifiers without leading zeros. `1.2.100` is valid; PATCH has no upper bound.
-- PATCH is for backward-compatible fixes only. Backward-compatible features use MINOR, breaking changes use MAJOR. Do not ship new features in a PATCH release. `1.2.99` and `1.2.100` are historical exceptions; the next feature release must be `1.3.0`.
+- PATCH is for backward-compatible fixes only. Backward-compatible features use MINOR, breaking changes use MAJOR. Do not ship new features in a PATCH release. `1.2.99` and `1.2.100` are historical exceptions; `1.3.0` is the first MINOR release under this policy.
 - Tags may be written as `1.2.100` or `v1.2.100`; CI accepts both, but the tag, package filename, `Info.plist`, and packaged `DAEMON_VERSION` must match exactly.
 - The updater's `semverCompare` currently compares only the numeric core. Do not publish prerelease versions (`-beta.1`) until it implements SemVer prerelease precedence.
 

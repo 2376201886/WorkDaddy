@@ -4649,7 +4649,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       '</div>',
       '</div>',
       '<div class="wbs-panel">',
-      '<div class="wbs-resize-handle" role="separator" aria-orientation="horizontal" aria-label="调整面板高度" aria-valuemin="360" aria-valuenow="650" tabindex="0" title="拖动调整面板高度，双击恢复默认"></div>',
+      '<div class="wbs-resize-handle" role="separator" aria-orientation="horizontal" aria-label="调整面板高度" aria-valuemin="400" aria-valuenow="650" tabindex="0" title="拖动调整面板高度，双击恢复默认"></div>',
       '<div class="wbs-head">',
       '<div class="wbs-head-left">',
       '<div class="wbs-title-wrap"><div class="wbs-title-row">',
@@ -7688,17 +7688,19 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     // 面板高度：默认保持 650px，用户拖动顶部把手后才改变并持久化。
     // 双击/Home 恢复默认，避免升级后强行改变现有用户看到的界面。
     var PANEL_DEFAULT_HEIGHT = 650;
-    var PANEL_MIN_HEIGHT = 360;
+    var PANEL_MIN_HEIGHT = 400;
     var panelHeightKey = 'workdaddy.panel-height.' + PROFILE_ID;
-    function panelMaxHeight() { return Math.max(PANEL_MIN_HEIGHT, window.innerHeight - 110); }
+    // WorkBuddy 顶部标题栏/拖拽区实测 64px；留 16px 呼吸位，把手不会落入拖拽区。
+    function panelMaxHeight() { return Math.max(320, window.innerHeight - 80); }
+    function panelMinHeight() { return Math.min(PANEL_MIN_HEIGHT, panelMaxHeight()); }
     function storedPanelHeight() {
       try { return Number(localStorage.getItem(panelHeightKey)) || 0; } catch (_) { return 0; }
     }
     function applyPanelHeight(height, persist) {
       if (!panel) return 0;
-      var next = Math.round(Math.max(PANEL_MIN_HEIGHT, Math.min(panelMaxHeight(), Number(height) || 0)));
+      var next = Math.round(Math.max(panelMinHeight(), Math.min(panelMaxHeight(), Number(height) || 0)));
       panel.style.height = next + 'px';
-      panel.style.maxHeight = 'calc(100vh - 110px)';
+      panel.style.maxHeight = 'calc(100vh - 80px)';
       var resizeHandle = panel.querySelector('.wbs-resize-handle');
       if (resizeHandle) {
         resizeHandle.setAttribute('aria-valuenow', String(next));
@@ -19537,7 +19539,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     /* 面板：毛玻璃主题（半透明 + 模糊，背景图透出） */
     // 毛玻璃让官方按钮底色透明；面板内的选中态、开关和操作按钮仍需深色主题的对比色。
     'html[data-wbs-theme-id="nebula"] .wbs-panel,html[data-wbs-theme-id="nebula"] .wbs-modal,html[data-wbs-theme-id="nebula"] .wbs-account-note-popover,html[data-wbs-theme-id="nebula"] .wbs-status-popover,html[data-wbs-theme-id="nebula"] .wbs-credit-rotation-notice{--wb-button-primary-bg:var(--wb-palette-white-90);--wb-button-primary-fg:var(--wb-bg-primary)}',
-    '.wbs-panel{position:absolute;right:0;bottom:0;width:720px;max-width:94vw;height:650px;min-height:360px;max-height:calc(100vh - 110px);background:color-mix(in srgb,var(--wb-bg-popover,#fff) 72%,transparent);border:1px solid var(--wb-border-subtle,#f0f0f0);border-radius:18px;box-shadow:0 20px 60px rgba(0,0,0,.28);display:none;flex-direction:column;overflow:hidden;backdrop-filter:blur(28px) saturate(1.25);-webkit-backdrop-filter:blur(28px) saturate(1.25);-webkit-app-region:no-drag}',
+    '.wbs-panel{position:absolute;right:0;bottom:0;width:720px;max-width:94vw;height:650px;min-height:400px;max-height:calc(100vh - 80px);background:color-mix(in srgb,var(--wb-bg-popover,#fff) 72%,transparent);border:1px solid var(--wb-border-subtle,#f0f0f0);border-radius:18px;box-shadow:0 20px 60px rgba(0,0,0,.28);display:none;flex-direction:column;overflow:hidden;backdrop-filter:blur(28px) saturate(1.25);-webkit-backdrop-filter:blur(28px) saturate(1.25);-webkit-app-region:no-drag}',
     '.wbs-panel.show{display:flex}',
     '.wbs-resize-handle{position:absolute;top:0;left:14px;right:14px;z-index:6;height:10px;display:flex;align-items:flex-start;justify-content:center;padding-top:2px;border:0;background:transparent;cursor:ns-resize;touch-action:none;outline:none;-webkit-app-region:no-drag}',
     '.wbs-resize-handle::before{content:"";display:block;width:38px;height:3px;border-radius:999px;background:var(--wb-border-strong,#c8ccd2);opacity:0;transition:opacity .15s ease,background-color .15s ease}',
