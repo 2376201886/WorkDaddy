@@ -28,7 +28,7 @@ CodeBuddy support targets its **Electron agent window**, not the VS Code editor 
 | CodeBuddy CN mainland (Electron) | CodeDaddy CN | `codebuddy-cn` |
 | CodeBuddy international (Electron) | CodeDaddy | `codebuddy-intl` |
 
-- Note: CodeBuddy does not show the Enhance page; its Theme page provides floating robot settings and panel-height restore.
+- Note: CodeBuddy does not show the Enhance page; its Theme page only provides floating robot settings.
 
 ## Preview
 
@@ -53,13 +53,12 @@ CodeBuddy support targets its **Electron agent window**, not the VS Code editor 
 - **Growth and activity:** mainland editions show growth-task progress, daily check-in and activity status, consecutive active days, and Buddy unlock and travel status.
 - **Token and credit usage pages:** review daily token and credit consumption, filter by account, and view usage rankings by model and account.
 - **Credit-aware account suggestions:** when an account is running low on credits, WorkDaddy suggests another account you can use.
-- **Model rate limits and reset estimates:** when a model rate limit is detected, the Accounts page shows the affected model and its estimated reset time. If no reset time is provided, it displays “Time unknown.” WorkBuddy reads renderer errors; CodeDaddy reads CodeBuddy 5.x native session records.
-- **Resizable panel:** drag the panel's top edge upward to make it taller while keeping the 650px default; after a custom height, use Theme → Panel height → Restore default to reset it.
+- **Model rate limits and reset estimates:** when a model rate limit is detected, the Accounts page shows the affected model and its estimated reset time. If no reset time is provided, it displays “Time unknown.”
 - **Automation tasks:** discover and import tasks from public GitHub and Gitee repositories, or describe what you need and let WorkBuddy create a task. Supports manual, event, and scheduled triggers, run logs, stopping tasks, and JSON / ZIP export.
 - **Quiet approval mode:** automatically handle supported permission prompts while you are away.
 - **Stash prompts:** send drafts to WorkBuddy's pending message queue while preserving images, files, and quotes for later use.
 - **Themes:** WorkBuddy’s Manage theme switch offers Follow system, Light, Dark, Eye-care green, Cyber purple, and Frosted glass. “Follow system” tracks the operating system’s dark/light mode and switches automatically. Frosted glass supports preset wallpapers, custom image wallpapers, and video wallpapers (MP4 / WebM, muted loop, paused while the window is in the background); turning management off restores the client’s native appearance.
-- **Session migration:** copy sessions between accounts automatically or manually and continue working where you left off; CodeDaddy 5.x also carries over native transcripts and `tool-results`.
+- **Session migration:** copy sessions between accounts automatically or manually and continue working where you left off.
 - **Session branching:** once enabled under Enhance, any reply can start a new conversation that keeps the chat up to that reply, while the original conversation stays untouched.
 - **Model tools:** manage and switch models more easily, including multiple configurations with the same model name.
 - **Sleep control:** keep the computer awake while AI tasks run, then allow normal sleep when they finish.
@@ -229,7 +228,7 @@ Click the robot button in the lower-right corner of WorkBuddy or the CodeBuddy E
 | Tab            | Purpose                                                                                                                                   |
 | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
 | **Accounts**   | View account counts, credits, model rate limits and estimated reset times, daily check-in status, consecutive active days, growth progress, and Buddy travel status; switch, delete, or add accounts; import/export encrypted backups               |
-| **Theme**      | WorkBuddy: manage six themes (including follow system), wallpapers, avatars, blur, and overlays. CodeBuddy: black or white floating robot settings; restore a custom panel height     |
+| **Theme**      | WorkBuddy: manage six themes (including follow system), wallpapers, avatars, blur, and overlays. CodeBuddy: black or white floating robot settings     |
 | **Sessions**   | Filter by account and date, copy or delete in bulk, and configure automatic session or workspace copying when switching accounts          |
 | **Models**     | Manage current and alternative models, including backups, copying, editing, enabling, connectivity tests, and bulk deletion               |
 | **Enhance**    | Configure quiet approvals, auto-continue, session branching, prompt stashing, and quick phrases                                                              |
@@ -237,8 +236,6 @@ Click the robot button in the lower-right corner of WorkBuddy or the CodeBuddy E
 | **Computer**   | Allow or prevent sleep, or restore normal sleep after all AI tasks finish                                                                 |
 | **About**      | View version and project information, check for and install updates, and control redacted error diagnostics                               |
 | **Settings**   | Choose Chinese or English; the first launch follows the system language and falls back to English                                         |
-
-The panel is 650px tall by default. Drag its top edge upward to make it taller; after a custom height, use Theme → Panel height → Restore default to reset it.
 
 **Composer tools (WorkBuddy / WorkBuddy AI only):** enable **Stash prompts** and **Quick phrases** separately in **Enhance** to show their composer toolbar buttons. Stashing adds the current draft to WorkBuddy's own message queue with text, images, files, and quotes **preserved**, and pauses automatic sending. The composer is then cleared. Queued content is kept per conversation and can be sent, edited, or deleted. Quick phrases can be created, edited, and managed in bulk in Enhance, then sent from the composer toolbar; sending does not delete them.
 
