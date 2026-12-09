@@ -554,8 +554,9 @@ const primaryAccountStore = createPrimaryAccountStore(DATA_DIR, (uid) => fs.exis
 // 1.2.94：账号读取跳过空的 account 占位对象，继续回退 allAccounts（WorkBuddy 5.12.x）。
 // 1.2.95：恢复 Gitee 镜像更新降级源（Ghost47/WorkDaddy），README 增加镜像入口。
 // 1.2.96：Windows 发布补齐 CodeDaddy CN / CodeDaddy 的 Setup.exe 与 Portable ZIP。
-const DAEMON_VERSION = '1.2.96';
-const DAEMON_BUILD_ID = 'release-1.2.96-windows-codedaddy-packages';
+// 1.2.97：macOS 旧锁 PID 复用校验；CodeDaddy 原生调试连接用完即断，避免拖住 CodeBuddy 退出。
+const DAEMON_VERSION = '1.2.97';
+const DAEMON_BUILD_ID = 'release-1.2.97-macos-lock-and-codedaddy-quit';
 const usageReporter = createUsageReporter({ profile: PROFILE.id, version: DAEMON_VERSION });
 configureAutomationRuntime({version: DAEMON_VERSION, profileId: PROFILE.id, platform: process.platform});
 const automationDiscovery = createAutomationDiscovery({
@@ -1772,6 +1773,42 @@ function reportDaemonLockFallback(error) {
   }).catch(() => {});
 }
 
+function isLiveDaemonStatus(pid) {
+  const port = readUiPortFile() || UI_PORT_BASE;
+  if (!port) return false;
+  try {
+    const probe = spawnSync('curl', ['-s', '-m', '2', `http://127.0.0.1:${port}/api/status`], {
+      encoding: 'utf8', timeout: 3000, windowsHide: true,
+    });
+    if (probe.error || probe.status !== 0) return false;
+    const status = JSON.parse(String(probe.stdout || ''));
+    return Number(status.pid) === Number(pid) && !!(status.profile && status.profile.id === PROFILE.id);
+  } catch (_) {
+    return false;
+  }
+}
+
+// macOS 只靠 kill(pid, 0) 会误判 PID 复用：旧锁里的 PID 可能已经属于别的
+// 进程，daemon 因此永久认为“已有实例”而不再启动。用 ps 校验命令行仍指向
+// daemon.js；ps 不可用时保守保留锁，避免两个 daemon 同时操作同一数据目录。
+// 对超过 30 秒的旧锁再做一次 /api/status 校验：进程还活着但不再提供当前
+// profile 服务时（崩溃、PID 复用、升级残留），锁应视为陈旧。
+function isCurrentMacDaemonProcess(pid) {
+  if (process.platform !== 'darwin' || !Number.isSafeInteger(pid) || pid <= 0) return false;
+  try { process.kill(pid, 0); } catch (_) { return false; }
+  try {
+    const probe = spawnSync('ps', ['-ww', '-p', String(pid), '-o', 'command='], {
+      encoding: 'utf8', timeout: 3000, windowsHide: true,
+    });
+    if (probe.error || probe.status !== 0) return true;
+    const command = String(probe.stdout || '').trim();
+    if (!command) return false;
+    return /(?:^|[\\/])daemon\.js(?:\s|$)/.test(command) && /(?:^|[\\/])node(?:\s|$)/i.test(command);
+  } catch (_) {
+    return true;
+  }
+}
+
 function isCurrentWindowsDaemonProcess(pid) {
   if (process.platform !== 'win32' || !Number.isSafeInteger(pid) || pid <= 0) return false;
   const command = buildNativeProcessQuery(
@@ -1808,7 +1845,14 @@ function isCurrentWindowsDaemonProcess(pid) {
 // 用原子创建锁文件把这类竞态变成可观测的单实例退出，而不是两个进程同时清理/注入页面。
 // Windows 数据目录锁不可写时，使用同一台机器用户临时目录中的哈希锁继续保证单实例。
 function acquireDaemonLock() {
-  const payload = JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString(), version: DAEMON_VERSION, buildId: DAEMON_BUILD_ID });
+  const payload = JSON.stringify({
+    pid: process.pid,
+    startedAt: new Date().toISOString(),
+    version: DAEMON_VERSION,
+    buildId: DAEMON_BUILD_ID,
+    profile: PROFILE.id,
+    dataDir: DATA_DIR,
+  });
   const candidates = [DAEMON_LOCK_FILE];
   if (IS_WIN && DAEMON_LOCK_FALLBACK_FILE !== DAEMON_LOCK_FILE) candidates.push(DAEMON_LOCK_FALLBACK_FILE);
   let fallbackReason = null;
@@ -1831,10 +1875,19 @@ function acquireDaemonLock() {
           let owner = null;
           try { owner = JSON.parse(fs.readFileSync(lockPath, 'utf8')); } catch (_) {}
           const ownerPid = Number(owner && owner.pid);
+          const ownerMatches = (!owner || !owner.profile || owner.profile === PROFILE.id) &&
+            (!owner || !owner.dataDir || path.resolve(String(owner.dataDir)) === path.resolve(DATA_DIR));
           let alive = false;
-          if (ownerPid > 0 && ownerPid !== process.pid) {
+          if (ownerMatches && ownerPid > 0 && ownerPid !== process.pid) {
             if (IS_WIN) alive = isCurrentWindowsDaemonProcess(ownerPid);
-            else {
+            else if (process.platform === 'darwin') {
+              alive = isCurrentMacDaemonProcess(ownerPid);
+              if (alive) {
+                let ageMs = 0;
+                try { ageMs = Date.now() - fs.statSync(lockPath).mtimeMs; } catch (_) { ageMs = Infinity; }
+                if (ageMs > 30000 && !isLiveDaemonStatus(ownerPid)) alive = false;
+              }
+            } else {
               try { process.kill(ownerPid, 0); alive = true; } catch (_) {}
             }
           }
@@ -2860,7 +2913,13 @@ function refreshClientRunning() {
 // --probe-client-running 也会加载本文件，提前刷新会递归拉起探测子进程。
 function startClientRunningMonitor() {
   refreshClientRunning().catch(() => {});
-  const timer = setInterval(() => { refreshClientRunning().catch(() => {}); }, clientRunningRefreshDelay());
+  const timer = setInterval(() => {
+    refreshClientRunning().then((running) => {
+      if (running === false && codeBuddyNative) {
+        try { codeBuddyNative.close(); } catch (_) {}
+      }
+    }).catch(() => {});
+  }, clientRunningRefreshDelay());
   if (timer && typeof timer.unref === 'function') timer.unref();
 }
 
@@ -13968,6 +14027,7 @@ if (!IS_PORTABLE_WIN) {
 
 process.on('SIGTERM', () => {
   log('收到 SIGTERM，退出');
+  try { if (codeBuddyNative) codeBuddyNative.close(); } catch (_) {}
   releaseDaemonLock();
   try { stopCaffeinate(); } catch (_) {}
   try {
@@ -13976,7 +14036,11 @@ process.on('SIGTERM', () => {
   process.exit(0);
 });
 process.on('SIGINT', () => {
+  try { if (codeBuddyNative) codeBuddyNative.close(); } catch (_) {}
   releaseDaemonLock();
   process.exit(0);
 });
-process.on('exit', releaseDaemonLock);
+process.on('exit', () => {
+  try { if (codeBuddyNative) codeBuddyNative.close(); } catch (_) {}
+  releaseDaemonLock();
+});

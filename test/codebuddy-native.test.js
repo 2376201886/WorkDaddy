@@ -5,6 +5,12 @@ const {replaceNativeSession}=require('../scripts/codebuddy-native.js');
 const original={account:{uid:'old'},auth:{accessToken:'fixture-old'}};
 const next={account:{uid:'new'},auth:{accessToken:'fixture-new'}};
 function service(){const events=[];return {events,currentSession:original,initialized:Promise.resolve(),storeSession:async function(s){events.push('store:'+s.account.uid);},_onDidChangeSession:{fire:s=>events.push('notify:'+s.account.uid)},scheduleRefresh:()=>events.push('schedule')};}
+test('native auth calls release the inspector socket after each operation',()=>{
+  const source=require('node:fs').readFileSync(require('node:path').join(__dirname,'..','scripts','codebuddy-native.js'),'utf8');
+  const block=source.slice(source.indexOf('async function call('),source.indexOf('async function callSession('));
+  assert.match(block,/finally \{[\s\S]*close\(\)/);
+});
+
 test('native switch persists, publishes and schedules without quitting or relaunching',async()=>{
   const s=service();assert.deepEqual(await replaceNativeSession.call(s,next),{uid:'new'});
   assert.deepEqual(s.events,['store:new','notify:new','schedule']);assert.equal(s.currentSession,next);

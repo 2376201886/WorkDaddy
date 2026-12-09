@@ -404,12 +404,20 @@ function createCodeBuddyNative({profile,WebSocketCtor}) {
     await sessionConnecting;
   }
   async function call(fn,args=[],kind='auth') {
-    await connect();
-    if (kind === 'sessions') await ensureSessionService();
-    const result=await send('Runtime.callFunctionOn',{objectId:kind==='sessions'?sessionService:service,functionDeclaration:fn.toString(),arguments:args.map(value=>({value})),awaitPromise:true,returnByValue:true});
-    // Never include exception descriptions: official errors can embed auth data.
-    if(result.exceptionDetails) throw new Error('CodeBuddy 认证操作失败，原生服务未确认成功');
-    return result.result?.value;
+    try {
+      await connect();
+      if (kind === 'sessions') await ensureSessionService();
+      const result=await send('Runtime.callFunctionOn',{objectId:kind==='sessions'?sessionService:service,functionDeclaration:fn.toString(),arguments:args.map(value=>({value})),awaitPromise:true,returnByValue:true});
+      // Never include exception descriptions: official errors can embed auth data.
+      if(result.exceptionDetails) throw new Error('CodeBuddy 认证操作失败，原生服务未确认成功');
+      return result.result?.value;
+    } finally {
+      // Do not leave an inspector WebSocket attached while the user is not
+      // switching accounts: it can keep the CodeBuddy main process alive and
+      // make a normal Quit hang until the app is force-quit. Reconnect lazily
+      // on the next account/session operation.
+      close();
+    }
   }
   async function callSession(fnV2, fnLegacy, args=[]) {
     await connect();

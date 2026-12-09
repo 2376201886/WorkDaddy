@@ -979,6 +979,18 @@ test('Windows daemon lock validates the owner process instead of trusting a reus
   assert.match(daemon, /if \(IS_WIN\) alive = isCurrentWindowsDaemonProcess\(ownerPid\)/);
 });
 
+test('macOS daemon lock validates the owner command before trusting a reused PID', () => {
+  const daemon = read('daemon.js');
+  const lockBlock = daemon.slice(daemon.indexOf('function isCurrentMacDaemonProcess'), daemon.indexOf('function isCurrentWindowsDaemonProcess'));
+  assert.match(lockBlock, /spawnSync\('ps'/);
+  assert.match(lockBlock, /daemon\\\.js/);
+  assert.match(daemon, /ps 不可用时保守保留锁/);
+  assert.match(lockBlock, /catch \(_\) \{\s*return true;/);
+  assert.match(daemon, /process\.platform === 'darwin'\) \{[\s\S]*alive = isCurrentMacDaemonProcess\(ownerPid\)/);
+  assert.match(daemon, /profile: PROFILE\.id,[\s\S]*dataDir: DATA_DIR/);
+  assert.match(daemon, /owner\.profile === PROFILE\.id/);
+});
+
 test('session ranges use last-modified time and preserve standard WorkBuddy workspaces', () => {
   const daemon = read('daemon.js');
   const inject = read('inject.js');
