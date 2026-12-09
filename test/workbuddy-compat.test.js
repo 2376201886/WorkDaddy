@@ -357,3 +357,20 @@ test('CodeBuddy send lookup selects official submit handler and excludes plugin 
   doc.activeElement=null;doc.querySelectorAll=()=>[box,box];
   assert.equal(compat.findCodeBuddySendButton(doc),null);
 });
+
+test('Windows key lookup scans per-user, x86 and running-process installs', () => {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'lib.js'), 'utf8');
+  assert.match(source, /function wdCompatRunningExe\(\)/);
+  assert.match(source, /Get-Process -Name WorkBuddy,WorkBuddyAI/);
+  assert.match(source, /'WorkBuddy-app\.exe', 'WorkBuddyAI-app\.exe'/);
+  assert.match(source, /pathApi\.join\(localAppData, 'Programs'\), localAppData, programFiles, programFilesX86/);
+  const candidates = lib.wdCompatWindowsExeCandidates({
+    localAppData: 'C:\\Users\\tester\\AppData\\Local',
+    programFiles: 'C:\\Program Files',
+    programFilesX86: 'C:\\Program Files (x86)',
+    profileId: 'workbuddy-cn',
+    runningExe: 'D:\\Apps\\WorkBuddy\\versions\\5.12.3\\WorkBuddy-app.exe',
+  });
+  assert.equal(candidates[0], 'D:\\Apps\\WorkBuddy\\versions\\5.12.3\\WorkBuddy-app.exe');
+  assert.ok(candidates.includes('C:\\Program Files (x86)\\WorkBuddy\\WorkBuddy.exe'));
+});

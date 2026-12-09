@@ -130,9 +130,53 @@ function wdCompatConfiguredExe() {
   }
 }
 
+// WorkBuddy 5.12.x 把主程序放在 <root>\WorkBuddy\versions\<ver>\WorkBuddy-app.exe，
+// 顶层 WorkBuddy.exe 只是启动器，不转发 --wd-compat-print-key。安装根目录既可能是
+// Program Files，也可能是用户目录（LocalAppData\Programs）；逐个根目录按版本倒序找主程序。
+function wdCompatVersionedExe(pathApi, root, appDir, out) {
+  try {
+    const versions = pathApi.join(String(root || ''), appDir, 'versions');
+    const dirs = fs.readdirSync(versions, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => entry.name)
+      .sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
+    for (const ver of dirs) {
+      const dir = pathApi.join(versions, ver);
+      for (const name of ['WorkBuddy-app.exe', 'WorkBuddyAI-app.exe']) {
+        const exe = pathApi.join(dir, name);
+        if (fs.existsSync(exe)) { out.push(exe); return; }
+      }
+      try {
+        const appExe = fs.readdirSync(dir).find((name) => /-app\.exe$/i.test(name));
+        if (appExe) { out.push(pathApi.join(dir, appExe)); return; }
+      } catch (_) {}
+    }
+  } catch (_) {}
+}
+
+// 自定义安装目录无法靠固定根目录猜出：从正在运行的官方进程取主程序路径。
+// 成功结果缓存，避免每次取钥都启动 PowerShell；失败时不缓存，留待下次重试。
+function wdCompatRunningExe() {
+  if (!IS_WIN) return '';
+  if (wdCompatRunningExe.cached) return wdCompatRunningExe.cached;
+  try {
+    const out = require('child_process').execFileSync('powershell.exe', [
+      '-NoProfile', '-NonInteractive', '-Command',
+      "(Get-Process -Name WorkBuddy,WorkBuddyAI -ErrorAction SilentlyContinue | Where-Object { $_.Path } | Select-Object -First 1 -ExpandProperty Path)",
+    ], { timeout: 6000, encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
+    const value = String(out || '').trim().split(/\r?\n/).map((line) => line.trim()).find(Boolean) || '';
+    if (/\.exe$/i.test(value)) wdCompatRunningExe.cached = value;
+    return wdCompatRunningExe.cached;
+  } catch (_) {
+    return '';
+  }
+}
+
 function wdCompatWindowsExeCandidates(options = {}) {
   const pathApi = path.win32;
   const localAppData = String(options.localAppData || process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'));
+  const programFiles = String(options.programFiles || process.env.ProgramFiles || process.env.PROGRAMFILES || 'C:\\Program Files');
+  const programFilesX86 = String(options.programFilesX86 || process.env['ProgramFiles(x86)'] || process.env.PROGRAMFILES_X86 || 'C:\\Program Files (x86)');
   const profileId = String(options.profileId || process.env.WBSWITCH_PROFILE || 'workbuddy-cn').trim().toLowerCase();
   const configured = String(options.configured || '').trim();
   const candidates = [];
@@ -142,23 +186,20 @@ function wdCompatWindowsExeCandidates(options = {}) {
   if (profileId === 'workbuddy-cn' || profileId === 'workbuddy-ai') {
     if (configured) candidates.push(configured);
   }
+  const running = options.runningExe !== undefined ? String(options.runningExe || '').trim() : wdCompatRunningExe();
+  if (running) candidates.push(running);
   candidates.push(
     pathApi.join(localAppData, 'Programs', 'WorkBuddy', 'WorkBuddy.exe'),
     pathApi.join(localAppData, 'Programs', 'WorkBuddyAI', 'WorkBuddyAI.exe'),
   );
-  // WorkBuddy 5.12.1 installs under Program Files as versions/<ver>/WorkBuddy-app.exe;
-  // the top-level WorkBuddy.exe is only a launcher that does not forward flags.
-  // Without these the key provider spawn exits 0 with no key, and every encrypted
-  // account field renders as the placeholder.
-  const programFiles = process.env.ProgramFiles || process.env.PROGRAMFILES || 'C:\\Program Files';
-  try {
-    const versioned = pathApi.join(programFiles, 'WorkBuddy', 'versions');
-    for (const ver of fs.readdirSync(versioned)) {
-      const exe = pathApi.join(versioned, ver, 'WorkBuddy-app.exe');
-      if (fs.existsSync(exe)) { candidates.push(exe); break; }
-    }
-  } catch (_) {}
+  // 5.12.x 的 versions/<ver> 布局：覆盖用户目录安装、默认与 x86 安装目录。
+  for (const root of [pathApi.join(localAppData, 'Programs'), localAppData, programFiles, programFilesX86]) {
+    wdCompatVersionedExe(pathApi, root, 'WorkBuddy', candidates);
+    wdCompatVersionedExe(pathApi, root, 'WorkBuddyAI', candidates);
+  }
+  // 兜底：旧布局的顶层启动器（不转发参数，但保留以便历史版本可用）。
   candidates.push(pathApi.join(programFiles, 'WorkBuddy', 'WorkBuddy.exe'));
+  candidates.push(pathApi.join(programFilesX86, 'WorkBuddy', 'WorkBuddy.exe'));
   return [...new Set(candidates.filter(Boolean))];
 }
 

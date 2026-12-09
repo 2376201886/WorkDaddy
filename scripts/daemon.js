@@ -551,7 +551,7 @@ const primaryAccountStore = createPrimaryAccountStore(DATA_DIR, (uid) => fs.exis
 // 1.2.91：更新源切换为 Ghost64847/WorkDaddy，面板与安装包的仓库链接同步。
 // 1.2.92：关于页 GitHub / 问题反馈改由 daemon 调用系统浏览器打开（渲染进程拦截 target=_blank）。
 const DAEMON_VERSION = '1.2.92';
-const DAEMON_BUILD_ID = 'release-1.2.92-about-links-and-ci';
+const DAEMON_BUILD_ID = 'release-1.2.92-update-source-ci-auth-fix';
 const usageReporter = createUsageReporter({ profile: PROFILE.id, version: DAEMON_VERSION });
 configureAutomationRuntime({version: DAEMON_VERSION, profileId: PROFILE.id, platform: process.platform});
 const automationDiscovery = createAutomationDiscovery({
