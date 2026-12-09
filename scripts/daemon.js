@@ -555,8 +555,9 @@ const primaryAccountStore = createPrimaryAccountStore(DATA_DIR, (uid) => fs.exis
 // 1.2.95：恢复 Gitee 镜像更新降级源（Ghost47/WorkDaddy），README 增加镜像入口。
 // 1.2.96：Windows 发布补齐 CodeDaddy CN / CodeDaddy 的 Setup.exe 与 Portable ZIP。
 // 1.2.97：macOS 旧锁 PID 复用校验；CodeDaddy 原生调试连接用完即断，避免拖住 CodeBuddy 退出。
-const DAEMON_VERSION = '1.2.97';
-const DAEMON_BUILD_ID = 'release-1.2.97-macos-lock-and-codedaddy-quit';
+// 1.2.98：macOS CN 启动器排除 CodeDaddy 的 9224 端口，避免 WorkDaddy 连错 CDP 后不注入。
+const DAEMON_VERSION = '1.2.98';
+const DAEMON_BUILD_ID = 'release-1.2.98-macos-cdp-port-filter';
 const usageReporter = createUsageReporter({ profile: PROFILE.id, version: DAEMON_VERSION });
 configureAutomationRuntime({version: DAEMON_VERSION, profileId: PROFILE.id, platform: process.platform});
 const automationDiscovery = createAutomationDiscovery({

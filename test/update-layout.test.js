@@ -574,6 +574,12 @@ test('Windows launcher scopes process discovery to the active profile and record
   assert.match(launcher, /processDiagnostics/);
 });
 
+test('macOS WorkDaddy launcher does not reuse the CodeDaddy CDP port', () => {
+  const build = read('build-mac-dmg.sh');
+  const block = build.slice(build.indexOf('workbuddy-cn)', build.indexOf('is_workbuddy_cdp')), build.indexOf('codebuddy-cn|codebuddy-intl)', build.indexOf('is_workbuddy_cdp')));
+  assert.match(block, /WorkBuddy\[\[:space:\]\]\*AI\|WorkBuddyAI\|CodeBuddy/);
+});
+
 test('release scripts package all four independently branded profiles', () => {
   const win = fs.readFileSync(path.join(repoRoot, 'scripts', 'build-win-zip.sh'), 'utf8');
   const mac = fs.readFileSync(path.join(repoRoot, 'scripts', 'build-mac-dmg.sh'), 'utf8');

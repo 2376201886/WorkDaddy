@@ -317,8 +317,10 @@ replacement = r'''is_workbuddy_cdp() {
       printf '%s' "$body" | grep -qiE 'WorkBuddy[[:space:]]*AI|WorkBuddyAI'
       ;;
     workbuddy-cn)
+      # CodeBuddy CN 的 UA 里也带 WorkBuddy/5.0.0，不能只凭 WorkBuddy 字样认端口，
+      # 否则会把 CodeDaddy 的 9224 当成 WorkBuddy，daemon 按 CN profile 拒绝连接。
       printf '%s' "$body" | grep -qi 'WorkBuddy' &&
-        ! printf '%s' "$body" | grep -qiE 'WorkBuddy[[:space:]]*AI|WorkBuddyAI'
+        ! printf '%s' "$body" | grep -qiE 'WorkBuddy[[:space:]]*AI|WorkBuddyAI|CodeBuddy'
       ;;
     codebuddy-cn|codebuddy-intl)
       local native_port=9244
