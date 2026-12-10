@@ -22,7 +22,10 @@ on:
       - released
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  # 加上事件名：tag push（ref=1.4.1）与 release 事件（ref 相同）会共用同一个
+  # 并发组，push 构建的 cancel-in-progress 曾把 release 构建整体取消，
+  # 导致发布产物没有附加。拆组后两者互不干扰。
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name }}
   cancel-in-progress: ${{ github.event_name != 'release' }}
 
 permissions:
