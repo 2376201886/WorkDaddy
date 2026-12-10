@@ -279,6 +279,13 @@ A separate `SECURITY.md` may provide an expanded threat model; when it is not in
 
 ---
 
+## Contributing
+
+- Issues are welcome; **code PRs should target the `dev` branch** (`main` only receives fast-forward release merges from `dev` by the maintainer).
+- Before submitting, run `node --check scripts/*.js` and `node --test test/*.test.js` locally.
+
+---
+
 ## License and disclaimer
 
 This project is licensed under the **[GNU Affero General Public License v3.0](LICENSE)** (`SPDX-License-Identifier: AGPL-3.0-or-later`).

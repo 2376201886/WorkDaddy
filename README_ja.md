@@ -279,6 +279,13 @@ Accounts のページの右上にある **Export** と **Import** を使いま�
 
 ---
 
+## コントリビューション
+
+- Issue での不具合報告を歓迎します。**コードの PR は `dev` ブランチに出してください**（`main` はメンテナーが `dev` から fast-forward でリリースを取り込む専用です）。
+- PR の前に、ローカルで `node --check scripts/*.js` と `node --test test/*.test.js` を実行してください。
+
+---
+
 ## ライセンスと免責事項
 
 このプロジェクトは **[GNU Affero General Public License v3.0](LICENSE)**（`SPDX-License-Identifier: AGPL-3.0-or-later`）のもとでライセンスされています。

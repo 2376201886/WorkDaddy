@@ -316,6 +316,13 @@ WorkBuddy / CodeBuddy Electron 窗口右下角的机器人按钮 → 弹出面�
 
 ---
 
+## 贡献
+
+- 欢迎提交 Issue 反馈问题；**代码 PR 请提交到 `dev` 分支**（`main` 仅接受维护者从 `dev` 快进合并的版本发布）。
+- 提交 PR 前请先在本地运行 `node --check scripts/*.js` 与 `node --test test/*.test.js`。
+
+---
+
 ## 许可与声明
 
 本项目采用 **[GNU Affero General Public License v3.0](LICENSE)** 开源（`SPDX-License-Identifier: AGPL-3.0-or-later`）。
