@@ -472,8 +472,22 @@ tiffutil -cathidpicheck "$BACKGROUND_1X" "$BACKGROUND_2X" -out "$RENDERED_BACKGR
 
 # 先创建可写镜像，让 Finder 把窗口尺寸、图标位置和背景写进卷根目录的
 # .DS_Store；布局完成后再转成只读压缩镜像。
-hdiutil create -volname "$PACKAGE_APP_NAME" -srcfolder "$STAGE" -ov -format UDRW "$RW_DMG" >/dev/null
-hdiutil attach -readwrite -noverify -noautoopen -plist "$RW_DMG" > "$ATTACH_PLIST"
+# CI runner 上 hdiutil 各阶段偶发 Resource busy（2026-12-10 1.3.2 打包连续三次
+# 在 eject/convert/create 不同阶段失败）：创建+挂载成对重试，最多 5 次。
+STAGE_ATTACHED=0
+for _ in 1 2 3 4 5; do
+  if hdiutil create -volname "$PACKAGE_APP_NAME" -srcfolder "$STAGE" -ov -format UDRW "$RW_DMG" >/dev/null 2>&1 &&
+     hdiutil attach -readwrite -noverify -noautoopen -plist "$RW_DMG" > "$ATTACH_PLIST" 2>/dev/null; then
+    STAGE_ATTACHED=1
+    break
+  fi
+  echo "==> hdiutil create/attach 失败，2 秒后重试"
+  sleep 2
+done
+if [ "$STAGE_ATTACHED" -ne 1 ]; then
+  echo "错误：DMG 创建/挂载连续 5 次失败（多为 runner 资源占用），可重跑本步骤" >&2
+  exit 1
+fi
 read -r DMG_DEVICE MOUNT_DIR < <(python3 - "$ATTACH_PLIST" <<'PY'
 import plistlib
 import sys
@@ -618,7 +632,16 @@ if [ "$DMG_GONE" -ne 1 ]; then
 fi
 DMG_DEVICE=""
 rm -f "$OUT"
-hdiutil convert "$RW_DMG" -ov -format UDZO -imagekey zlib-level=9 -o "$OUT" >/dev/null
+CONVERTED=0
+for _ in 1 2 3 4 5; do
+  if hdiutil convert "$RW_DMG" -ov -format UDZO -imagekey zlib-level=9 -o "$OUT" >/dev/null 2>&1; then CONVERTED=1; break; fi
+  echo "==> hdiutil convert 失败，2 秒后重试"
+  sleep 2
+done
+if [ "$CONVERTED" -ne 1 ]; then
+  echo "错误：DMG 压缩转换连续 5 次失败（多为 runner 资源占用），可重跑本步骤" >&2
+  exit 1
+fi
 
 echo "==> 完成: $(ls -lh "$OUT" | awk '{print $5}')"
 echo "    校验: hdiutil attach -nobrowse -readonly '$OUT' 后检查"
