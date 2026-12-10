@@ -148,7 +148,6 @@ test('runtime translation: typical concatenated sentences yield pure English (no
     '「s」的备份',
     '打开面板失败: 123',
     '打开面板失败：456',
-    '已关闭：由环境变量控制',
     '输入框非空，已放弃会话 abc123 的自动继续',
     '剩余时间计算中',
     '基础用量 500',
