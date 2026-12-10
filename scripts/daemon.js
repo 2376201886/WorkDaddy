@@ -234,7 +234,6 @@ let automationInputActive = false;
 const { previewPackage, PACKAGE_FORMAT_VERSION } = require('./automation-packages.js');
 const { exportTasks, importTasks, readTransferBody } = require('./automation-transfer.js');
 const { createAutomationDiscovery } = require('./automation-discovery.js');
-const { createAutomationLikesClient } = require('./automation-likes.js');
 const { createOfficialAutomationSync } = require('./official-automation-sync.js');
 
 const { createAutomationNotifier } = require('./toast-options.js');
@@ -562,36 +561,17 @@ const primaryAccountStore = createPrimaryAccountStore(DATA_DIR, (uid) => fs.exis
 //         restartRequired，由面板提示用户重启客户端，不再静默回退刷新（#6）。
 // 1.4.0：移除全部遥测：About「发送错误诊断」开关、Sentry 上报、本地诊断快照、
 //         breadcrumb、匿名安装/日活统计与 installation-id，不再向外部发送任何数据。
-//         面板拖拽调整高度改为按帧合并写入并在拖拽期间关闭毛玻璃，
-//         修复 CodeBuddy 窗口内拉伸明显卡顿的问题。
+// 1.4.1：移除自动化收藏功能及其 workdaddy.dev 点赞接口（不再向原作者服务器发送
+//         本机标识）；面板拉伸治本——毛玻璃保留，改为面板自身布局/绘制隔离
+//         （contain）加拖拽期图层提升（will-change），CodeBuddy 重页面不再跟随重排。
 // SemVer 2.0.0：PATCH 只放修复；兼容新增功能用 MINOR（1.3.0 起按此执行）。
-const DAEMON_VERSION = '1.4.0';
-const DAEMON_BUILD_ID = 'release-1.4.0-no-telemetry';
-// 自动化收藏需要一个本机标识来区分「我收藏了哪些」；它不是遥测，
-// 只随收藏请求发送，不再生成 installation-id 或上报任何安装/日活数据。
-function localLikesActorId() {
-  const file = path.join(sharedDataDir(), 'likes-actor-id');
-  try {
-    const value = fs.readFileSync(file, 'utf8').trim();
-    if (/^[a-f0-9]{16,64}$/i.test(value)) return value;
-  } catch (_) {}
-  try {
-    const value = crypto.randomBytes(16).toString('hex');
-    fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-    fs.writeFileSync(file, value + '\n', { mode: 0o600 });
-    return value;
-  } catch (_) { return ''; }
-}
-
+const DAEMON_VERSION = '1.4.1';
+const DAEMON_BUILD_ID = 'release-1.4.1-no-telemetry';
 configureAutomationRuntime({version: DAEMON_VERSION, profileId: PROFILE.id, platform: process.platform});
 const automationDiscovery = createAutomationDiscovery({
   // Public source metadata is shared; compatibility and installed tasks stay profile-specific.
   dataDir: sharedDataDir(),
   runtime: { version: DAEMON_VERSION, profileId: PROFILE.id, platform: process.platform },
-});
-const automationLikes = createAutomationLikesClient({
-  endpoint: process.env.WORKDADDY_AUTOMATION_LIKES_ENDPOINT || 'https://workdaddy.dev/api/automation-likes',
-  getActorId: localLikesActorId,
 });
 const HOST = '127.0.0.1';
 // 平台分支开关。上游历史代码把「非 Windows」一律当 macOS，Linux 适配时拆成
@@ -10895,18 +10875,8 @@ function handleApi(req, res) {
 
   if (req.method === 'GET' && p === '/api/automations/discovery') {
     return automationDiscovery.getCatalog({ force: url.searchParams.get('refresh') === '1' })
-      .then(result => automationLikes.decorate(result))
       .then(result => json(res, 200, { ok: true, ...result }))
       .catch(error => json(res, 503, { ok: false, error: error.message || '公开任务加载失败' }));
-  }
-
-  if (req.method === 'POST' && p === '/api/automations/discovery/favorite') {
-    return readBody(req).then(body => {
-      if (!body || typeof body.key !== 'string' || typeof body.favorite !== 'boolean') throw new Error('收藏请求参数无效');
-      return automationLikes.toggle(body.key, body.favorite);
-    })
-      .then(result => json(res, 200, { ok: true, ...result }))
-      .catch(error => json(res, 400, { ok: false, error: error.message || '收藏失败' }));
   }
 
   if (req.method === 'POST' && p === '/api/automations/discovery/import') {
