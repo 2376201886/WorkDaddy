@@ -80,7 +80,7 @@ test('local settings API validates writes and reports unsupported clients', asyn
   const dir = fixture(t);
   const source = read('daemon.js');
   const start = source.indexOf("  if (req.method === 'GET' && p === '/api/client-launch-settings')");
-  const end = source.indexOf("  // 诊断：保存一份", start);
+  const end = source.indexOf("  if (req.method === 'POST' && p === '/api/accounts/primary')", start);
   assert.ok(start >= 0 && end > start);
   const handler = new Function('req', 'p', 'res', 'PROFILE', 'DATA_DIR', 'process', 'readBody', 'json',
     'readClientLaunchSettings', 'setClientLaunchSettings', source.slice(start, end));
@@ -98,7 +98,7 @@ test('local settings API validates writes and reports unsupported clients', asyn
 test('rendering switch waits for settings, persists changes and rolls back a failed save', async () => {
   const source = read('inject.js');
   const start = source.indexOf('    function wireClientLaunchSettings()');
-  const end = source.indexOf('    function wireTelemetrySettings()', start);
+  const end = source.indexOf('    // 自动更新 UI：查询 /api/update-check', start);
   const events = {}, status = { textContent: '' };
   const toggle = { disabled: true, checked: false, addEventListener: (event, fn) => { events[event] = fn; } };
   let fail = false, reads = 0, saved;

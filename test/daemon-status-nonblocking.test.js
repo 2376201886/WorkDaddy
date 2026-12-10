@@ -91,7 +91,6 @@ test('one-shot probe subprocess answers without starting the daemon', () => {
           WBSWITCH_PROFILE: profile,
           WBSWITCH_DATA_DIR: dataDir,
           WBSWITCH_AUTH_FILE: path.join(temp, 'absent-auth.json'),
-          WORKDADDY_TELEMETRY: '0',
         } }
       );
       const parsed = JSON.parse(stdout);

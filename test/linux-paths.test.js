@@ -15,7 +15,6 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { spawnSync } = require('node:child_process');
 
 const plat = require('../scripts/platform.js');
 
@@ -130,29 +129,4 @@ test('linuxAppBinary 同时接受 kind 与 profile id（混用会静默取不到
   assert.equal(plat.linuxAppBinary('workbuddy'), plat.linuxAppBinary('workbuddy-cn'));
   // 未知 kind 仍返回空串而不是抛错
   assert.equal(plat.linuxAppBinary('nonexistent-kind'), '');
-});
-
-/**
- * 回归：sentry-report.js 曾把「非 Windows」一律当 macOS，在 Linux 家目录下凭空创建
- * ~/Library/Application Support/WorkDaddy（真机实测到过，两端都有）。
- * 这里用临时 HOME 起一个子进程，直接看它到底往哪写 —— 比断言某个常量更接近真实行为。
- */
-test('sentry-report 在 Linux 上写入 $XDG_CONFIG_HOME，不创建 macOS 风格的 ~/Library', { skip: os.platform() !== 'linux' }, () => {
-  const reporter = path.join(__dirname, '..', 'scripts', 'sentry-report.js');
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'workdaddy-sentry-'));
-  try {
-    const r = spawnSync(
-      process.execPath,
-      ['-e', `require(${JSON.stringify(reporter)}).persistentInstallationId()`],
-      { env: { ...process.env, HOME: root, XDG_CONFIG_HOME: path.join(root, '.config'), WBSWITCH_PROFILE: 'workbuddy-cn' }, encoding: 'utf8' },
-    );
-    assert.equal(r.status, 0, r.stderr || String(r.error));
-    assert.ok(
-      fs.existsSync(path.join(root, '.config', 'WorkDaddy', 'installation-id')),
-      'installation-id 应落在 $XDG_CONFIG_HOME/WorkDaddy',
-    );
-    assert.ok(!fs.existsSync(path.join(root, 'Library')), '不应创建 macOS 风格的 ~/Library');
-  } finally {
-    fs.rmSync(root, { recursive: true, force: true });
-  }
 });

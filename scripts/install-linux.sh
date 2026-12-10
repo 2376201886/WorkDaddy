@@ -106,21 +106,6 @@ echo "==> 使用 node: $NODE ($("$NODE" -v))"
 # 会让 127.0.0.1 的健康检查被代理拦截（表现为「守护进程未就绪」）。
 curl_local() { curl -s --noproxy '*' -m 2 "$@"; }
 
-REPORTER="$DIR/scripts/sentry-report.js"
-report_install_failure() {
-  local code="$1"
-  [ -f "$REPORTER" ] || return 0
-  "$NODE" "$REPORTER" --stage linux-install \
-    --message "install-linux.sh 失败 (exit=${code})" \
-    --extra-json "{\"exitCode\":${code}}" >/dev/null 2>&1 || true
-}
-on_install_exit() {
-  local code="$?"
-  if [ "$code" -ne 0 ]; then report_install_failure "$code"; fi
-  return "$code"
-}
-trap on_install_exit EXIT
-
 # ---------------- 1) 备份目录 ----------------
 echo "==> 创建备份目录: $DATA_DIR"
 mkdir -p "$DATA_DIR/accounts"

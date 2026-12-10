@@ -39,23 +39,6 @@ if [ -z "$NODE" ]; then
   echo "错误: 未找到 node，请先安装 Node.js"; exit 1
 fi
 
-REPORTER="$DIR/scripts/sentry-report.js"
-report_install_failure() {
-  local code="$1"
-  if [ -f "$REPORTER" ]; then
-    "$NODE" "$REPORTER" \
-      --stage macos-install \
-      --message "install.sh 失败 (exit=${code})" \
-      --extra-json "{\"exitCode\":${code}}" >/dev/null 2>&1 || true
-  fi
-}
-on_install_exit() {
-  local code="$?"
-  if [ "$code" -ne 0 ]; then report_install_failure "$code"; fi
-  return "$code"
-}
-trap on_install_exit EXIT
-
 echo "==> 创建备份目录: $DATA_DIR"
 mkdir -p "$DATA_DIR/accounts"
 chmod 700 "$DATA_DIR"

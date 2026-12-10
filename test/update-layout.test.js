@@ -550,7 +550,7 @@ test('session module read remains usable when first-run seed persistence fails',
   const reader = daemon.slice(start, end);
   assert.match(reader, /try\s*\{[\s\S]*writeWorkbuddySettings\(s\)/);
   assert.match(reader, /catch \(error\)/);
-  assert.match(reader, /session-seed-persist/);
+  assert.match(reader, /首次会话播种持久化失败/);
   assert.match(reader, /const result = sessBuild\(st, phrases\)/);
 });
 
@@ -693,7 +693,7 @@ test('Windows launcher verifies the real WorkBuddy process tree and launch argum
   assert.match(launcher, /waitForWorkBuddyCdp\(wb\)/);
   assert.match(launcher, /启动后进程未携带 CDP 参数，准备重试/);
   assert.match(launcher, /CDP 超时最终诊断/);
-  assert.match(launcher, /processes: processDiagnostics\(wb\)/);
+  assert.match(launcher, /processes: processDiagnostics\(/);
 });
 
 test('Windows launcher refuses elevated or image-name exit fallbacks', () => {
@@ -972,7 +972,7 @@ test('daemon lock falls back when the data-directory lock is not writable on Win
   assert.match(daemon, /DAEMON_LOCK_FALLBACK_FILE/);
   assert.match(daemon, /os\.tmpdir\(\)/);
   assert.match(daemon, /\['EACCES', 'EPERM', 'EROFS'\]/);
-  assert.match(daemon, /daemon-lock-fallback/);
+  assert.match(daemon, /数据目录锁不可用/);
   assert.match(daemon, /daemonLockPath/);
   assert.match(daemon, /releaseDaemonLock[\s\S]*daemonLockPath/);
 });

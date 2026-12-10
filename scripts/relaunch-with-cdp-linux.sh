@@ -87,7 +87,6 @@ if [ -z "$NODE" ]; then echo "错误: 未找到 node" >&2; exit 1; fi
 
 # 回环请求绕过代理（系统 http_proxy 会让 127.0.0.1 的健康检查被劫持）
 curl_local() { curl -s --noproxy '*' -m 2 "$@"; }
-REPORTER="$DIR/scripts/sentry-report.js"
 
 # 端口占用检测：优先 nc，其次 lsof，最后 bash /dev/tcp
 port_in_use() {

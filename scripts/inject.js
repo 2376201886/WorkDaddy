@@ -155,35 +155,6 @@ function conversationMessagesToMarkdown(messages) {
 }
 
 // Activity signals contain no key, text, target or pointer coordinates.
-function createUsageActivity(options) {
-  var doc = options.document, win = options.window;
-  var alive = true, last = null, lastDay = '';
-  function notify(event) {
-    if (!alive || doc.visibilityState !== 'visible' || !doc.hasFocus()) return;
-    if (event && event.isTrusted !== true) return;
-    var time = options.now();
-    var day = new Date(time + 8 * 3600000).toISOString().slice(0, 10);
-    if (last !== null && lastDay === day && time - last < 3600000) return;
-    last = time; lastDay = day;
-    try { Promise.resolve(options.send()).catch(function () {}); } catch (_) {}
-  }
-  doc.addEventListener('pointerdown', notify, true);
-  doc.addEventListener('keydown', notify, true);
-  doc.addEventListener('visibilitychange', notify, true);
-  win.addEventListener('focus', notify, true);
-  notify();
-  return {
-    notify: notify,
-    destroy: function () {
-      alive = false;
-      doc.removeEventListener('pointerdown', notify, true);
-      doc.removeEventListener('keydown', notify, true);
-      doc.removeEventListener('visibilitychange', notify, true);
-      win.removeEventListener('focus', notify, true);
-    },
-  };
-}
-
 // 侧边栏索引分组的纯逻辑部分：从行的 id 里取所属空间，并判断这一行该不该留。
 // 行 id 形如 grouped-sub-space:<spaceId>::card::<conversationId> / ::header。
 // 分组前缀取到第一个 :: 为止：卡片的 "::card::<id>" 和标题的 "::header" 因此归到同一个空间。
@@ -1918,7 +1889,6 @@ if (typeof module !== 'undefined' && module.exports) {
     collectConversationUsage: collectConversationUsage,
     conversationUsageHeadline: conversationUsageHeadline,
     conversationMessagesToMarkdown: conversationMessagesToMarkdown,
-    createUsageActivity: createUsageActivity,
     createBuildLifecycle: createBuildLifecycle,
     createBrandClickAction: createBrandClickAction,
     createFabAppearance: createFabAppearance,
@@ -2034,7 +2004,6 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
   var PROFILE_ID = '__WBS_PROFILE__';
   var CAPS = __WBS_CAPS__;
   var WBS_API_TOKEN = '__WBS_API_TOKEN__';
-  var WBS_DIAGNOSTICS_ENABLED = __WBS_DIAGNOSTICS_ENABLED__;
   var WBS_PLATFORM = __WBS_PLATFORM__; // 注入时替换为 JSON 字符串（如 "darwin"/"win32"）
   var WBS_LOGO = '__WBS_LOGO__';
   var WBS_AVATAR_LOGO = '__WBS_AVATAR_LOGO__';
@@ -3003,7 +2972,6 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '同步到其他账号': 'Sync to another account',
     '不能删除当前登录的账号（请先退出登录或切换到其他账号）': 'Cannot delete the currently logged-in account (log out or switch to another account first)',
     '删除登录文件后仍然存在': 'The login file still exists after deletion',
-    '诊断设置由 WORKDADDY_TELEMETRY 环境变量控制': 'Diagnostics are controlled by the WORKDADDY_TELEMETRY environment variable',
     '保存遥测设置失败:': 'Failed to save telemetry settings:',
     '账号选择必须是数组': 'Account selection must be an array', '选择的账号过多': 'Too many accounts selected', '请至少选择一个账号': 'Select at least one account',
     '仅支持删除自定义壁纸（custom-*.webp）': 'Only custom wallpapers (custom-*.webp) can be deleted', '壁纸不存在:': 'Wallpaper not found:',
@@ -3193,11 +3161,6 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       } catch (_) {}
       var line = '[wbscrash] ' + kind + ': ' + msg + (stack ? '\n' + stack : '');
       try { console.error(line); } catch (_) {}
-      if (WBS_DIAGNOSTICS_ENABLED) {
-        try {
-          fetch(API + '/api/breadcrumb', { method: 'POST', headers: { 'content-type': 'application/json', 'X-WorkDaddy-Token': WBS_API_TOKEN }, body: JSON.stringify({ msg: 'crash:' + kind + ':' + msg, extra: { stack: (stack || '').slice(0, 1500) } }) }).catch(function () {});
-        } catch (_) {}
-      }
     }
     window.addEventListener('error', function (ev) { wbsReportErr('error', ev); });
     window.addEventListener('unhandledrejection', function (ev) { wbsReportErr('unhandledrejection', ev); });
@@ -3727,10 +3690,6 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       document.body.appendChild(node);
       if (nativePanelMount) nativePanelMount.keep(node);
     }
-    var usageActivity = createUsageActivity({ document: document, window: window,
-      now: Date.now,
-      send: function () { return api('/api/usage', { method: 'POST' }); } });
-    registerDisposer(function () { usageActivity.destroy(); });
     var alive = true;
     var buildTimeouts = [];
     var buildIntervals = [];
@@ -4835,14 +4794,12 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     }
     // 面板关闭/重开：点击选项（发送/编辑/任意项）后关闭面板；重新进入按钮区恢复 hover 可展示
     function qpDiag(event, extra) {
-      if (!WBS_DIAGNOSTICS_ENABLED) return;
       try {
         var a = document.activeElement;
         var r = a && a.getBoundingClientRect ? a.getBoundingClientRect() : null;
         var payload = { event: event, href: location.href, title: document.title, active: a ? { tag: a.tagName, id: a.id || '', cls: typeof a.className === 'string' ? a.className.slice(0, 160) : '', rect: r ? { x: r.x, y: r.y, w: r.width, h: r.height } : null } : null };
         if (extra) payload.extra = extra;
         console.log('[quick-phrase-diagnostics]', JSON.stringify(payload));
-        fetch(API + '/api/breadcrumb', { method: 'POST', headers: { 'content-type': 'application/json', 'X-WorkDaddy-Token': WBS_API_TOKEN }, body: JSON.stringify({ msg: '[quick-phrase-diagnostics] ' + JSON.stringify(payload) }) }).catch(function () {});
       } catch (_) {}
     }
     // Only the popup leaves the official toolbar. Its body-level stacking context
@@ -7543,9 +7500,6 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     var stashSessionAtClick = null; // 点击暂存时的会话 id：清空输入框的切会话守卫用
     function crumb(msg) {
       try { console.log('[wbscrum]', msg); } catch (e) {}
-      try {
-        fetch(API + '/api/breadcrumb', { method: 'POST', headers: { 'content-type': 'application/json', 'X-WorkDaddy-Token': WBS_API_TOKEN }, body: JSON.stringify({ msg: msg }) }).catch(function () {});
-      } catch (e) {}
     }
     listen(stashBtn, 'click', function () {
       // 官方入队仍在处理中时，无论看门狗是否已恢复按钮外观，都不允许
@@ -7707,12 +7661,17 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     function applyPanelHeight(height, persist) {
       if (!panel) return 0;
       var next = Math.round(Math.max(panelMinHeight(), Math.min(panelMaxHeight(), Number(height) || 0)));
-      panel.style.height = next + 'px';
-      panel.style.maxHeight = 'calc(100vh - 80px)';
-      var resizeHandle = panel.querySelector('.wbs-resize-handle');
-      if (resizeHandle) {
-        resizeHandle.setAttribute('aria-valuenow', String(next));
-        resizeHandle.setAttribute('aria-valuemax', String(Math.round(panelMaxHeight())));
+      var nextCss = next + 'px';
+      // 高度不变时跳过样式写入：CodeBuddy 窗口背后的 IDE 页面更重，
+      // 每次多余的重排都会让拖拽比 WorkBuddy 明显卡顿。
+      if (panel.style.height !== nextCss) {
+        panel.style.height = nextCss;
+        panel.style.maxHeight = 'calc(100vh - 80px)';
+        var resizeHandle = panel.querySelector('.wbs-resize-handle');
+        if (resizeHandle) {
+          resizeHandle.setAttribute('aria-valuenow', String(next));
+          resizeHandle.setAttribute('aria-valuemax', String(Math.round(panelMaxHeight())));
+        }
       }
       if (persist) { try { localStorage.setItem(panelHeightKey, String(next)); } catch (_) {} syncPanelSizeCard(); }
       return next;
@@ -7740,10 +7699,33 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       if (stored) applyPanelHeight(stored, false);
       else resizeHandle.setAttribute('aria-valuemax', String(Math.round(panelMaxHeight())));
       var drag = null;
+      var pendingFrame = 0;
+      var pendingHeight = null;
+      var raf = typeof window.requestAnimationFrame === 'function' ? window.requestAnimationFrame.bind(window) : null;
+      // 按帧合并高度写入：pointermove 触发频率高于刷新率，直接写样式会让
+      // CodeBuddy 这类重页面的拖拽明显掉帧。环境没有 rAF 时退回立即应用。
+      function paintPendingHeight() {
+        pendingFrame = 0;
+        if (drag && pendingHeight != null) applyPanelHeight(pendingHeight, false);
+        pendingHeight = null;
+      }
+      function scheduleHeight(next) {
+        pendingHeight = next;
+        if (!raf) { applyPanelHeight(pendingHeight, false); pendingHeight = null; return; }
+        if (pendingFrame) return;
+        pendingFrame = raf(paintPendingHeight);
+      }
       function finish() {
         if (!drag) return;
         drag = null;
+        if (pendingFrame && typeof window.cancelAnimationFrame === 'function') {
+          window.cancelAnimationFrame(pendingFrame);
+        }
+        pendingFrame = 0;
+        pendingHeight = null;
         resizeHandle.classList.remove('is-dragging');
+        // 拖拽结束后恢复毛玻璃；再按最终位置持久化一次。
+        panel.classList.remove('is-resizing');
         applyPanelHeight(panel.getBoundingClientRect().height, true);
       }
       listen(resizeHandle, 'pointerdown', function (event) {
@@ -7752,11 +7734,14 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         event.stopPropagation();
         drag = { startY: event.clientY, startHeight: panel.getBoundingClientRect().height };
         resizeHandle.classList.add('is-dragging');
+        // 拖拽期间关闭 28px 毛玻璃：CodeBuddy 的 IDE 背景更重，逐帧重绘
+        // backdrop-filter 是拉伸卡顿的主要原因；结束后自动恢复。
+        panel.classList.add('is-resizing');
       });
       listen(window, 'pointermove', function (event) {
         if (!drag) return;
         event.preventDefault();
-        applyPanelHeight(drag.startHeight + (drag.startY - event.clientY), false);
+        scheduleHeight(drag.startHeight + (drag.startY - event.clientY));
       });
       listen(window, 'pointerup', finish);
       listen(window, 'pointercancel', finish);
@@ -12441,15 +12426,6 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
             '<div class="wbs-client-temp-actions"><button type="button" class="wbs-modal-btn" id="wbs-client-temp-scan">统计占用</button>' +
               '<button type="button" class="wbs-modal-btn" id="wbs-client-temp-clean" disabled>下次启动清理</button></div>' +
           '</div>' : '') +
-        '<div class="wbs-pcard wbs-telemetry-card" id="wbs-telemetry-card">' +
-          '<div class="wbs-telemetry-head">' +
-            '<div class="wbs-telemetry-label"><span class="wbs-pcard-title">发送错误诊断</span><span class="wbs-telemetry-help" tabindex="0" aria-label="查看错误诊断说明"><svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="10" cy="10" r="8"/><path d="M8.4 7.6a1.8 1.8 0 1 1 2.8 1.45c-.75.48-1.2.85-1.2 1.75M10 13.7v.1"/></svg><span class="wbs-telemetry-tooltip" role="tooltip">此开关控制脱敏错误诊断。匿名安装数和日活独立统计（随机安装标识、系统、架构、版本、客户端类型及出口国家），不受此开关影响。不包含账号、会话内容、Token 或 API Key。</span></span></div>' +
-            '<div class="wbs-telemetry-ctrl"><span class="wbs-telemetry-reco">推荐开启</span>' +
-            '<label class="wbs-switch wbs-telemetry-switch" title="发送经过脱敏的错误诊断"><input type="checkbox" id="wbs-telemetry-switch" aria-label="发送错误诊断"><span class="wbs-switch-slider"></span></label>' +
-            '</div>' +
-          '</div>' +
-          '<div class="wbs-telemetry-status" id="wbs-telemetry-status" role="status" aria-live="polite">正在读取设置…</div>' +
-        '</div>' +
         '<div class="wbs-pcard wbs-monitor-log-card" id="wbs-monitor-log-card"' + (hiddenToolsUnlocked ? '' : ' style="display:none"') + '>' +
           '<div class="wbs-telemetry-head">' +
             '<div class="wbs-telemetry-label"><span class="wbs-pcard-title">会话监听日志</span><span class="wbs-pcard-sub">仅保存在当前页面内存</span></div>' +
@@ -12517,7 +12493,6 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           toast('语言设置已更新', false, root);
         });
       }
-      wireTelemetrySettings();
       wireClientLaunchSettings();
       wireClientTempCleanup();
       acRenderMonitorLogModal();
@@ -12626,46 +12601,6 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           toggle.checked = saved;
           toggle.disabled = false;
           status.textContent = '设置保存失败，请重试';
-        });
-      });
-    }
-
-    function wireTelemetrySettings() {
-      var toggle = aboutPane.querySelector('#wbs-telemetry-switch');
-      var status = aboutPane.querySelector('#wbs-telemetry-status');
-      if (!toggle || !status) return;
-      function renderTelemetryState(enabled, managed) {
-        WBS_DIAGNOSTICS_ENABLED = !!enabled;
-        if (enabled) usageActivity.notify();
-        toggle.checked = !!enabled;
-        toggle.disabled = !managed;
-        // 管理范围内：开关左侧固定展示「推荐开启」，不再显示已开启/已关闭动态文案
-        var reco = aboutPane.querySelector('.wbs-telemetry-reco');
-        if (reco) reco.style.display = managed ? '' : 'none';
-        status.textContent = managed ? '' : '由环境变量控制';
-        status.classList.toggle('is-off', !enabled);
-      }
-      api('/api/telemetry-settings').then(function (data) {
-        renderTelemetryState(data.enabled, data.managed !== false);
-      }).catch(function () {
-        renderTelemetryState(true, true);
-        status.textContent = '默认开启 · 设置读取失败';
-      });
-      toggle.addEventListener('change', function () {
-        var next = toggle.checked;
-        toggle.disabled = true;
-        status.textContent = '保存中…';
-        api('/api/telemetry-settings', {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ enabled: next }),
-        }).then(function (data) {
-          renderTelemetryState(data.enabled, data.managed !== false);
-        }).catch(function (error) {
-          toggle.checked = !next;
-          toggle.disabled = false;
-          status.textContent = '由环境变量控制';
-          toast('诊断设置保存失败: ' + (error.message || error), true, root);
         });
       });
     }
@@ -19620,6 +19555,8 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     'html[data-wbs-theme-id="nebula"] .wbs-panel,html[data-wbs-theme-id="nebula"] .wbs-modal,html[data-wbs-theme-id="nebula"] .wbs-account-note-popover,html[data-wbs-theme-id="nebula"] .wbs-status-popover,html[data-wbs-theme-id="nebula"] .wbs-credit-rotation-notice{--wb-button-primary-bg:var(--wb-palette-white-90);--wb-button-primary-fg:var(--wb-bg-primary)}',
     '.wbs-panel{position:absolute;right:0;bottom:0;width:720px;max-width:94vw;height:650px;min-height:400px;max-height:calc(100vh - 80px);background:color-mix(in srgb,var(--wb-bg-popover,#fff) 72%,transparent);border:1px solid var(--wb-border-subtle,#f0f0f0);border-radius:18px;box-shadow:0 20px 60px rgba(0,0,0,.28);display:none;flex-direction:column;overflow:hidden;backdrop-filter:blur(28px) saturate(1.25);-webkit-backdrop-filter:blur(28px) saturate(1.25);-webkit-app-region:no-drag}',
     '.wbs-panel.show{display:flex}',
+    /* 拖拽调整高度时临时关闭毛玻璃：CodeBuddy 的 IDE 背景更重，逐帧重绘 backdrop-filter 是拉伸掉帧的主因 */
+    '.wbs-panel.is-resizing{backdrop-filter:none;-webkit-backdrop-filter:none;background:color-mix(in srgb,var(--wb-bg-popover,#fff) 94%,transparent)}',
     '.wbs-resize-handle{position:absolute;top:0;left:14px;right:14px;z-index:6;height:10px;display:flex;align-items:flex-start;justify-content:center;padding-top:2px;border:0;background:transparent;cursor:ns-resize;touch-action:none;outline:none;-webkit-app-region:no-drag}',
     '.wbs-resize-handle::before{content:"";display:block;width:38px;height:3px;border-radius:999px;background:var(--wb-border-strong,#c8ccd2);opacity:0;transition:opacity .15s ease,background-color .15s ease}',
     '.wbs-resize-handle:hover::before,.wbs-resize-handle:focus-visible::before,.wbs-resize-handle.is-dragging::before{opacity:.72}',

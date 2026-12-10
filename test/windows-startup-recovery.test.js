@@ -102,7 +102,7 @@ test('native termination errors retain boundary exit codes; unrelated exceptions
   assert.equal(nativeStartupExitCode({ exitCode: 0 }), 4);
   assert.equal(nativeStartupExitCode({ exitCode: 10 }), 4);
   assert.equal(nativeStartupExitCode(Error('unknown')), 4);
-  assert.match(source, /finally\(\(\) => process\.exit\(nativeStartupExitCode\(error\)\)\)/);
+  assert.match(source, /process\.exit\(nativeStartupExitCode\(error\)\)/);
 });
 
 test('installation sampling uses file metadata and waits for a continuous quiet period', async t => {

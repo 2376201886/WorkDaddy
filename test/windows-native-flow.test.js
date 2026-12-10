@@ -399,17 +399,15 @@ test('native upgrade stops a managed-Node lifecycle only through the verified JS
   );
 });
 
-test('native startup failures report one structured diagnostic event', () => {
+test('native startup failures keep local diagnostics without remote reporting', () => {
   const launcher = read('scripts/win-launcher.js');
   const nativeMainStart = launcher.indexOf('async function nativeStartupMain()');
   const nativeMainEnd = launcher.indexOf('\n// ---------- legacy script entry', nativeMainStart);
   const nativeMain = launcher.slice(nativeMainStart, nativeMainEnd);
-  assert.match(nativeMain, /nativeWorkBuddyDiscoverySummary\(\)/);
-  assert.match(nativeMain, /nativeCdpDiagnostics/);
   assert.doesNotMatch(nativeMain, /captureMessage\('未找到 WorkBuddy\.exe'/);
-  assert.match(launcher, /error\.sentryStage/);
-  assert.match(launcher, /error\.sentryExtra/);
-  assert.match(launcher, /nativeDaemonDiagnostics/);
+  assert.doesNotMatch(launcher, /error\.sentryStage/);
+  assert.doesNotMatch(launcher, /error\.sentryExtra/);
+  assert.doesNotMatch(launcher, /sentry-report/);
 });
 
 test('native startup precisely restarts a verified WorkBuddy without CDP', () => {
@@ -451,7 +449,7 @@ test('native CDP startup detects failed child launches instead of waiting for th
   const waitEnd = launcher.indexOf('\nasync function nativeStartupMain()', waitStart);
   const wait = launcher.slice(waitStart, waitEnd);
   assert.match(wait, /nativeLaunchFailed\(nativeLaunchState\)/);
-  assert.match(wait, /windows-native-launcher-workbuddy-exit/);
+  assert.match(wait, /error\.exitCode = 14/);
   assert.match(wait, /stopNativeWorkBuddy\(\)[\s\S]*start\(\)/);
 });
 

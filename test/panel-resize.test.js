@@ -37,6 +37,7 @@ function harness(innerHeight = 900) {
   };
   const panel = {
     style: {},
+    classList: { values: new Set(), add(value) { this.values.add(value); }, remove(value) { this.values.delete(value); } },
     querySelector() { return handle; },
     getBoundingClientRect() { return { height }; },
   };

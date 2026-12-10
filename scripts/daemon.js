@@ -168,15 +168,6 @@ const {
   createDailyProgressCache,
   fetchDailyProgress,
 } = require('./growth-daily.js');
-const {
-  captureException,
-  captureMessage,
-  persistentInstallationId,
-  setTelemetryEnabled,
-  telemetryEnabled,
-  telemetryEnvironmentOverride,
-} = require('./sentry-report.js');
-const { createUsageReporter } = require('./usage-report.js');
 const { getProfile, profileDataDir, listInstalledModelSources, sharedDataDir } = require('./profiles.js');
 const plat = require('./platform.js');
 const { readWorkBuddyTarget } = require('./workbuddy-target.js');
@@ -569,10 +560,29 @@ const primaryAccountStore = createPrimaryAccountStore(DATA_DIR, (uid) => fs.exis
 //         发起页对应的 cdp-ide 连接，避免只开 IDE 窗口时误报「CDP 未连接」。
 //         WorkBuddy 5.13+ 主进程不再重读外部登录文件：切号后如实返回
 //         restartRequired，由面板提示用户重启客户端，不再静默回退刷新（#6）。
+// 1.4.0：移除全部遥测：About「发送错误诊断」开关、Sentry 上报、本地诊断快照、
+//         breadcrumb、匿名安装/日活统计与 installation-id，不再向外部发送任何数据。
+//         面板拖拽调整高度改为按帧合并写入并在拖拽期间关闭毛玻璃，
+//         修复 CodeBuddy 窗口内拉伸明显卡顿的问题。
 // SemVer 2.0.0：PATCH 只放修复；兼容新增功能用 MINOR（1.3.0 起按此执行）。
-const DAEMON_VERSION = '1.3.3';
-const DAEMON_BUILD_ID = 'release-1.3.3-switch-restart-5.13';
-const usageReporter = createUsageReporter({ profile: PROFILE.id, version: DAEMON_VERSION });
+const DAEMON_VERSION = '1.4.0';
+const DAEMON_BUILD_ID = 'release-1.4.0-no-telemetry';
+// 自动化收藏需要一个本机标识来区分「我收藏了哪些」；它不是遥测，
+// 只随收藏请求发送，不再生成 installation-id 或上报任何安装/日活数据。
+function localLikesActorId() {
+  const file = path.join(sharedDataDir(), 'likes-actor-id');
+  try {
+    const value = fs.readFileSync(file, 'utf8').trim();
+    if (/^[a-f0-9]{16,64}$/i.test(value)) return value;
+  } catch (_) {}
+  try {
+    const value = crypto.randomBytes(16).toString('hex');
+    fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+    fs.writeFileSync(file, value + '\n', { mode: 0o600 });
+    return value;
+  } catch (_) { return ''; }
+}
+
 configureAutomationRuntime({version: DAEMON_VERSION, profileId: PROFILE.id, platform: process.platform});
 const automationDiscovery = createAutomationDiscovery({
   // Public source metadata is shared; compatibility and installed tasks stay profile-specific.
@@ -581,7 +591,7 @@ const automationDiscovery = createAutomationDiscovery({
 });
 const automationLikes = createAutomationLikesClient({
   endpoint: process.env.WORKDADDY_AUTOMATION_LIKES_ENDPOINT || 'https://workdaddy.dev/api/automation-likes',
-  getActorId: persistentInstallationId,
+  getActorId: localLikesActorId,
 });
 const HOST = '127.0.0.1';
 // 平台分支开关。上游历史代码把「非 Windows」一律当 macOS，Linux 适配时拆成
@@ -657,17 +667,8 @@ function loadApiToken() {
 const API_TOKEN = loadApiToken();
 const handleRendererApiBinding = createRendererApiBridge({token: API_TOKEN, port: () => ACTUAL_PORT, send: cdpSend});
 
-// 遥测开关统一控制远程 Sentry 与本地脱敏渲染器诊断；每次读取都能响应关于页的即时修改。
-let diagnosticsState = { value: null, checkedAt: 0 };
-function diagnosticsEnabled() {
-  const now = Date.now();
-  if (diagnosticsState.value === null || now - diagnosticsState.checkedAt >= 1000) {
-    diagnosticsState = { value: telemetryEnabled(), checkedAt: now };
-  }
-  return diagnosticsState.value;
-}
-
-function redactDiagnosticText(value, maxLength = 2500) {
+// 仅用于本地日志脱敏，不再有远程上报或本地诊断快照。
+function redactLogText(value, maxLength = 2500) {
   const limit = Number.isInteger(maxLength) && maxLength > 0 ? maxLength : 2500;
   return String(value == null ? '' : value)
     .replace(/(authorization\s*[:=]\s*)(?:[A-Za-z][A-Za-z0-9_-]*\s+)?[^\s,"']+/ig, '$1[redacted]')
@@ -678,12 +679,6 @@ function redactDiagnosticText(value, maxLength = 2500) {
     .replace(/\b(?:sk|key)-[A-Za-z0-9_-]{8,}\b/g, '[redacted]')
     .replace(/\beyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\b/g, '[redacted]')
     .slice(0, limit);
-}
-
-function shouldPersistBreadcrumb(body, diagnosticsEnabledOverride = diagnosticsEnabled()) {
-  const msg = String(body && body.msg || '');
-  const includesExceptionDetails = !!(body && body.extra) || /^crash:/i.test(msg);
-  return !!diagnosticsEnabledOverride || !includesExceptionDetails;
 }
 
 function validCdpPort(port) {
@@ -1626,7 +1621,6 @@ function applyUpdateOnce() {
     writeUpdateAttempt(attempt);
     log('[update] 更新尝试失败 stage=' + stage + ': ' + attempt.error);
     updateDebug('apply-error', { stage, attemptId: attempt.id, targetVersion: updateState.latest, error: attempt.error });
-    captureException(error, { stage, extra: { platform: process.platform, attemptId: attempt.id, targetVersion: updateState.latest } }).catch(() => {});
   };
   const markSpawnFailure = (error) => markAttemptFailure(error, 'spawn-error');
   if (IS_WIN) {
@@ -1781,11 +1775,6 @@ function isLockPermissionError(error) {
 function reportDaemonLockFallback(error) {
   const code = error && error.code ? error.code : 'unknown';
   log(`[lock] 数据目录锁不可用 (${code})，已使用临时目录锁`);
-  captureMessage('daemon 使用临时目录锁（数据目录锁权限不可用）', {
-    level: 'warning',
-    stage: 'daemon-lock-fallback',
-    extra: { lockErrorCode: code, lockFallback: true },
-  }).catch(() => {});
 }
 
 function isLiveDaemonStatus(pid) {
@@ -2103,7 +2092,6 @@ const cdp = {
   manualClose: false,
 };
 
-const DIAGNOSTICS_FILE = path.join(DATA_DIR, 'diagnostics-latest.json');
 const DAEMON_LOCK_FILE = path.join(DATA_DIR, '.daemon.lock');
 // Windows 上旧版可能以不同权限创建锁文件，导致当前用户无法覆盖；临时锁按数据目录哈希隔离。
 const DAEMON_LOCK_FALLBACK_FILE = path.join(
@@ -2529,29 +2517,6 @@ function onCdpEvent(method, params) {
       if (/auth|realms|login|token/i.test(url)) scheduleBackup('cdp-auth');
       break;
     }
-    case 'Runtime.consoleAPICalled': {
-      if (!diagnosticsEnabled()) break;
-      // 持久采集渲染进程 console（含注入脚本 breadcrumb/console.error），崩溃时也能留痕
-      const type = params.type || 'log';
-      let args;
-      try {
-        args = (params.args || []).map((a) => (a && a.value !== undefined ? String(a.value) : a && a.description !== undefined ? String(a.description) : String(a && a.type)));
-      } catch (_) {
-        args = [];
-      }
-      log(`[renderer:${type}] ${redactDiagnosticText(args.join(' '))}`);
-      break;
-    }
-    case 'Runtime.exceptionThrown': {
-      if (!diagnosticsEnabled()) break;
-      const d = params.exceptionDetails || {};
-      const desc =
-        d.exception && d.exception.description !== undefined
-          ? d.exception.description
-          : (d.exception && d.exception.value !== undefined ? String(d.exception.value) : '');
-      log('[renderer:exception] ' + redactDiagnosticText(desc || d.text || ''));
-      break;
-    }
     case 'Runtime.executionContextCreated': {
       const context = params.context || {};
       const auxData = context.auxData || {};
@@ -2651,7 +2616,7 @@ function ideInjectPage(entry, reason) {
       const result = await ideSend(entry, 'Runtime.evaluate', { expression: script, returnByValue: false });
       if (result && result.exceptionDetails) {
         const ex = result.exceptionDetails.exception;
-        log(`[cdp-ide] IDE 浮层注入抛错(${reason}): ${redactDiagnosticText((ex && (ex.description || ex.value)) || result.exceptionDetails.text || '', 300)}`);
+        log(`[cdp-ide] IDE 浮层注入抛错(${reason}): ${redactLogText((ex && (ex.description || ex.value)) || result.exceptionDetails.text || '', 300)}`);
         return;
       }
       // IDE workbench 挂的是完整面板根（.wbs-root）；旧轻量浮层根保留兼容探测
@@ -4615,7 +4580,7 @@ function saveTokenRefreshState() {
     try { fs.chmodSync(TOKEN_REFRESH_STATE_FILE, 0o600); } catch (_) {}
   } catch (error) {
     try { if (fs.existsSync(tmp)) fs.unlinkSync(tmp); } catch (_) {}
-    log('[token-refresh] 写入每日刷新状态失败: ' + redactDiagnosticText(error && error.message || error, 300));
+    log('[token-refresh] 写入每日刷新状态失败: ' + redactLogText(error && error.message || error, 300));
   }
 }
 
@@ -4746,7 +4711,7 @@ async function performAccountTokenRefresh(uid, options) {
   }
   const result = await refreshAuthToken(auth, { apiHost: PROFILE.apiHost, fetchImpl: globalThis.fetch, now });
   if (!result.ok) {
-    log(`[token-refresh] 账号 ${uid} 刷新失败: ${redactDiagnosticText(result.error, 300)}`);
+    log(`[token-refresh] 账号 ${uid} 刷新失败: ${redactLogText(result.error, 300)}`);
     return { root, refreshed: false, error: result.error };
   }
   const nextRoot = Object.assign({}, root, { auth: result.auth });
@@ -4971,8 +4936,8 @@ async function injectWidget(reason, executionContextId) {
       if (r && r.exceptionDetails) {
         const ex = r.exceptionDetails.exception;
         const desc = (ex && (ex.description || ex.value)) || r.exceptionDetails.text || '注入脚本页面抛错';
-        log(`[cdp] 注入脚本页面抛错(${reason}): ${redactDiagnosticText(desc, 500)}`);
-        return writeDiagnosticsSnapshot('inject-exception').then(() => r);
+        log(`[cdp] 注入脚本页面抛错(${reason}): ${redactLogText(desc, 500)}`);
+        return r;
       }
       return r;
     })
@@ -4997,7 +4962,6 @@ async function injectWidget(reason, executionContextId) {
       }
       if (!state || !state.root || !state.widget) {
         log(`[cdp] 注入后未检测到组件(${reason}): ${JSON.stringify(state || {})}`);
-        writeDiagnosticsSnapshot('inject-not-mounted').catch(() => {});
         // 页面首屏尚未完成时偶发 body 已存在但应用仍在替换根节点，延迟补试一次。
         if (!String(reason).endsWith('-retry') && !String(reason).startsWith('reload-')) {
           setTimeout(() => { if (cdp.connected) injectWidget(String(reason) + '-retry').catch(() => {}); }, 700);
@@ -5067,7 +5031,6 @@ function buildInjectScript() {
     .replace(/__WBS_VERSION__/g, DAEMON_VERSION)
     // 注入本地 API 能力凭证；旧版面板不会携带该 header，但新版 daemon 会在启动时重新注入新版面板。
     .replace(/__WBS_API_TOKEN__/g, API_TOKEN)
-    .replace(/__WBS_DIAGNOSTICS_ENABLED__/g, diagnosticsEnabled() ? 'true' : 'false')
     .replace(/__WBS_PROFILE__/g, PROFILE.id)
     .replace(/__WBS_CAPS__/g, () => JSON.stringify({...PROFILE.capabilities, appName: PROFILE.appName}))
     .replace(/__WBS_AVATAR_LOGO__/g, 'data:image/svg+xml;base64,' + fs.readFileSync(path.join(__dirname, 'assets', 'workdaddy-app-icon-source.svg')).toString('base64'))
@@ -5082,67 +5045,6 @@ function injectWidgetManual() {
     manualInjectPromise = null;
   });
   return manualInjectPromise;
-}
-
-async function readCdpTargets() {
-  if (!cdp.port) return [];
-  try {
-    const r = await fetch(`http://127.0.0.1:${cdp.port}/json/list`, { signal: AbortSignal.timeout(1500) });
-    const list = await r.json();
-    return (Array.isArray(list) ? list : []).map((t) => ({ id: t.id, type: t.type, title: t.title, url: t.url }));
-  } catch (e) {
-    return [{ error: e.message }];
-  }
-}
-
-function readLogTail(maxLines = 120) {
-  try {
-    const text = fs.readFileSync(logFile(DATA_DIR), 'utf8');
-    return text.split(/\r?\n/).filter(Boolean).slice(-maxLines).map((line) => line
-      .replace(/(authorization\s*[:=]\s*bearer\s+)[^\s"']+/ig, '$1<redacted>')
-      .replace(/(["']?(?:accessToken|refreshToken|token)["']?\s*[:=]\s*["']?)[^"'\s,}]+/ig, '$1<redacted>'));
-  } catch (_) {
-    return [];
-  }
-}
-
-async function collectDiagnostics(reason) {
-  const result = {
-    schema: 1,
-    generatedAt: new Date().toISOString(),
-    reason: reason || 'manual',
-    daemon: { version: DAEMON_VERSION, buildId: DAEMON_BUILD_ID, pid: process.pid, platform: process.platform, arch: process.arch, node: process.version },
-    paths: { dataDir: DATA_DIR, logFile: logFile(DATA_DIR), diagnosticsFile: DIAGNOSTICS_FILE, authFile: currentAuthFile(), authFiles: listAuthRecords().map((item) => item.file) },
-    cdp: { connected: cdp.connected, port: cdp.port, targetUrl: cdp.targetUrl, error: cdp.error, targets: await readCdpTargets() },
-    injection: null,
-    logTail: readLogTail(),
-  };
-  if (cdp.connected) {
-    try {
-      const r = await cdpSend('Runtime.evaluate', {
-        expression: '({ url: location.href, title: document.title, readyState: document.readyState, body: !!document.body, root: !!document.querySelector(".wbs-root"), widget: !!window.__wbsWidget, diag: !!window.__wbsDiag })',
-        returnByValue: true,
-      });
-      result.injection = r && r.result && r.result.value;
-    } catch (e) {
-      result.injection = { error: e.message };
-    }
-  }
-  return result;
-}
-
-async function writeDiagnosticsSnapshot(reason) {
-  try {
-    const snapshot = await collectDiagnostics(reason);
-    const tmp = DIAGNOSTICS_FILE + '.tmp';
-    fs.writeFileSync(tmp, JSON.stringify(snapshot, null, 2), { mode: 0o600 });
-    fs.renameSync(tmp, DIAGNOSTICS_FILE);
-    log(`[diag] 已写入本地诊断快照 (${reason || 'manual'}): ${DIAGNOSTICS_FILE}`);
-    return snapshot;
-  } catch (e) {
-    log(`[diag] 写入诊断快照失败: ${e.message}`);
-    return null;
-  }
 }
 
 /* ================= 本地 Web 服务 ================= */
@@ -7793,17 +7695,7 @@ function readSessionState() {
     } catch (error) {
       if (!sessionSeedPersistReported) {
         sessionSeedPersistReported = true;
-        const reportError = new Error('首次会话播种持久化失败');
-        captureException(reportError, {
-          stage: 'session-seed-persist',
-          extra: {
-            platform: process.platform,
-            settingsWrite: 'first-run-session-seed',
-            errorName: String(error && error.name || 'Error').slice(0, 80),
-            errorCode: String(error && error.code || 'unknown').slice(0, 80),
-            syscall: String(error && error.syscall || 'unknown').slice(0, 80),
-          },
-        }).catch(() => {});
+        log('[sessions] 首次会话播种持久化失败: ' + (error && error.message || error));
       }
     }
   }
@@ -11640,40 +11532,6 @@ function handleApi(req, res) {
     })().catch((e) => json(res, 500, { ok: false, error: String((e && e.message) || e) }));
   }
 
-  // The existing local API authorization gate requires the current profile token.
-  // Renderer sends no input, account, session or device payload to this route.
-  if (req.method === 'POST' && p === '/api/usage') {
-    req.resume();
-    usageReporter.report().catch(() => {});
-    return json(res, 200, { ok: true });
-  }
-
-  if (req.method === 'GET' && p === '/api/telemetry-settings') {
-    return json(res, 200, {
-      ok: true,
-      enabled: telemetryEnabled(),
-      managed: telemetryEnvironmentOverride() === null,
-    });
-  }
-
-  if (req.method === 'POST' && p === '/api/telemetry-settings') {
-    return readBody(req).then((body) => {
-      if (telemetryEnvironmentOverride() !== null) {
-        return json(res, 409, { ok: false, error: '诊断设置由 WORKDADDY_TELEMETRY 环境变量控制' });
-      }
-      if (!body || typeof body.enabled !== 'boolean') {
-        return json(res, 400, { ok: false, error: '遥测开关值必须是布尔值' });
-      }
-      try {
-        const enabled = setTelemetryEnabled(body.enabled);
-        diagnosticsState = { value: enabled, checkedAt: Date.now() };
-        return json(res, 200, { ok: true, enabled, managed: true });
-      } catch (e) {
-        return json(res, 500, { ok: false, error: '保存遥测设置失败: ' + e.message });
-      }
-    });
-  }
-
   if (req.method === 'GET' && p === '/api/client-temp') {
     return inspectClientTemp(DATA_DIR, PROFILE).then(data => json(res, 200, { ok: true, ...data }))
       .catch(() => json(res, 500, { ok: false, error: '无法统计临时文件，请检查目录权限后重试' }));
@@ -11705,14 +11563,6 @@ function handleApi(req, res) {
         return json(res, 500, { ok: false, error: '保存软件渲染设置失败，请重试' });
       }
     });
-  }
-
-  // 诊断：保存一份不含 token 的本地快照，便于用户在异常机器上直接提供文件排查。
-  if (req.method === 'GET' && p === '/api/diagnostics') {
-    return writeDiagnosticsSnapshot('api-get').then((snapshot) => json(res, 200, { ok: true, file: DIAGNOSTICS_FILE, diagnostics: snapshot }));
-  }
-  if (req.method === 'POST' && p === '/api/diagnostics') {
-    return writeDiagnosticsSnapshot('api-post').then((snapshot) => json(res, 200, { ok: true, file: DIAGNOSTICS_FILE, diagnostics: snapshot }));
   }
 
   if (req.method === 'POST' && p === '/api/accounts/primary') {
@@ -11814,7 +11664,7 @@ function handleApi(req, res) {
     return refreshAllAccountTokensOnPanelOpen()
       .then((result) => json(res, 200, result))
       .catch((error) => {
-        log('[token-refresh] 打开账号面板时刷新全部账号失败: ' + redactDiagnosticText(error && error.message || error, 300));
+        log('[token-refresh] 打开账号面板时刷新全部账号失败: ' + redactLogText(error && error.message || error, 300));
         return json(res, 500, { ok: false, error: '账号 token 刷新失败' });
       });
   }
@@ -12161,7 +12011,7 @@ function handleApi(req, res) {
         const j = wdCompatDecryptAuthJson(JSON.parse(fs.readFileSync(accountBackupFile(uid), 'utf8'))); // [wd-compat]
         token = wdCompatAuthToken(j.auth);
       } catch (error) {
-        log(`[growth] 读取 ${uid} 备份失败: ${redactDiagnosticText(error && error.message || error, 120)}`);
+        log(`[growth] 读取 ${uid} 备份失败: ${redactLogText(error && error.message || error, 120)}`);
         return json(res, 500, { ok: false, error: '读取账号备份失败' });
       }
       if (!token) return json(res, 400, { ok: false, error: '备份中无 accessToken' });
@@ -12185,7 +12035,7 @@ function handleApi(req, res) {
           log(`[growth] 账号 ${uid} 连续登录 ${tier} 奖励此前已领取`);
           return json(res, 200, { ok: true, uid, tier, alreadyClaimed: true, streak });
         }
-        log(`[growth] 账号 ${uid} 领取连续登录 ${tier} 奖励失败: ${redactDiagnosticText(error && error.message || error, 160)}`);
+        log(`[growth] 账号 ${uid} 领取连续登录 ${tier} 奖励失败: ${redactLogText(error && error.message || error, 160)}`);
         if (error && error.expired) return json(res, 401, { ok: false, expired: true, error: '登录身份过期' });
         return json(res, 500, { ok: false, uid, tier, error: error && error.message || '连续登录奖励领取失败' });
       }
@@ -13680,20 +13530,6 @@ function handleApi(req, res) {
       }));
   }
 
-  // 暂存卡死诊断：注入脚本上报的面包屑/错误栈，仅写 daemon 日志（崩溃排查用）
-  if (req.method === 'POST' && p === '/api/breadcrumb') {
-    return readBody(req).then((body) => {
-      try {
-        if (!shouldPersistBreadcrumb(body)) return json(res, 200, { ok: true });
-        const details = body.extra ? ' ' + redactDiagnosticText(JSON.stringify(body.extra), 1500) : '';
-        log('[breadcrumb] ' + redactDiagnosticText(body.msg || '?', 500) + details);
-        return json(res, 200, { ok: true });
-      } catch (e) {
-        return json(res, 200, { ok: true });
-      }
-    });
-  }
-
   // 暂存提示词：绑定到 用户(uid) + 会话(conversationId)。
   // 同一 uid+conv 可多次暂存——每次生成新 key（追加时间戳），旧记录保留不覆盖。
   if (req.method === 'POST' && p === '/api/stash') {
@@ -14302,12 +14138,10 @@ function startServer() {
 
 process.on('uncaughtException', (error) => {
   log('[fatal] 未捕获异常: ' + (error && error.stack || error));
-  captureException(error, { stage: 'daemon-uncaught' }).catch(() => {});
   setTimeout(() => process.exit(1), 5500);
 });
 process.on('unhandledRejection', (reason) => {
   log('[fatal] 未处理 Promise 异常: ' + (reason && reason.stack || reason));
-  captureException(reason, { stage: 'daemon-unhandled-rejection' }).catch(() => {});
 });
 
 // 一次性子进程模式必须等到 safeClientRunning() 所需的所有依赖完成初始化后再执行。

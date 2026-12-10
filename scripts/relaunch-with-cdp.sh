@@ -93,20 +93,6 @@ CDP_PORT_FILE="$DATA_DIR/cdp-port.json"
 
 # 统一使用的 node 路径（优先系统 PATH，兜底用 managed runtime）
 NODE_BIN="$(command -v node || echo /Users/h/.workbuddy/binaries/node/versions/22.22.2/bin/node)"
-REPORTER="$DIR/scripts/sentry-report.js"
-report_relaunch_failure() {
-  local code="$1"
-  if [ -f "$REPORTER" ] && [ -x "$NODE_BIN" ]; then
-    "$NODE_BIN" "$REPORTER" --stage macos-relaunch --message "relaunch-with-cdp.sh 失败 (exit=${code})" --extra-json "{\"exitCode\":${code}}" >/dev/null 2>&1 || true
-  fi
-}
-on_relaunch_exit() {
-  local code="$?"
-  if [ "$code" -ne 0 ]; then report_relaunch_failure "$code"; fi
-  return "$code"
-}
-trap on_relaunch_exit EXIT
-
 valid_port() { [ "${1:-0}" -ge 1024 ] 2>/dev/null && [ "${1:-0}" -le 65535 ] 2>/dev/null; }
 port_in_use() {
   if command -v nc >/dev/null 2>&1; then nc -z -w 1 127.0.0.1 "$1" >/dev/null 2>&1; else curl -s --max-time 1 "http://127.0.0.1:$1/" >/dev/null 2>&1; fi

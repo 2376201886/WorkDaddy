@@ -213,7 +213,7 @@ The diagram uses mainland WorkBuddy as an example. In the profile order shown ab
 2. **CDP connection:** the daemon watches login and authentication network events, with a file watcher as a fallback. Login and token refresh events back up the current account to a stable local directory using `account.uid`.
 3. **Injected UI:** `Runtime.evaluate` runs `inject.js` in the renderer, adding the robot button and the Accounts, Theme, Sessions, Models, Enhance, Automation, Computer, and About pages according to client capabilities. CodeBuddy hides Enhance.
 4. **Local HTTP API:** the daemon listens on `127.0.0.1:47832`. The panel uses it for account switching, themes, check-ins, permission prompts, sleep control, and other features.
-5. **Data boundaries:** account backups and configuration stay local. Login and credit features call the corresponding client’s official APIs; update checks call GitHub / Gitee Releases. Explicit model connectivity tests send requests and the corresponding API key to the model service you configured. Redacted error diagnostics are enabled by default and can be turned off in **About**.
+5. **Data boundaries:** account backups and configuration stay local. Login and credit features call the corresponding client’s official APIs; update checks call GitHub / Gitee Releases. Explicit model connectivity tests send requests and the corresponding API key to the model service you configured.
 
 > Why CDP instead of an official plugin system? It connects directly to the running app, detects authentication changes, and injects the panel and style patches. WorkBuddy updates generally remain compatible as long as its interface does not change substantially.
 
@@ -234,7 +234,7 @@ Click the robot button in the lower-right corner of WorkBuddy or the CodeBuddy E
 | **Enhance**    | Configure quiet approvals, auto-continue, session branching, prompt stashing, and quick phrases                                                              |
 | **Automation** | Discover and import tasks from public repositories, create and manage tasks, configure event or scheduled triggers, inspect run logs, stop running tasks, and export JSON or ZIP files |
 | **Computer**   | Allow or prevent sleep, or restore normal sleep after all AI tasks finish                                                                 |
-| **About**      | View version and project information, check for and install updates, control redacted error diagnostics, and choose Chinese or English       |
+| **About**      | View version and project information, check for and install updates, and choose Chinese or English       |
 
 **Composer tools (WorkBuddy / WorkBuddy AI only):** enable **Stash prompts** and **Quick phrases** separately in **Enhance** to show their composer toolbar buttons. Stashing adds the current draft to WorkBuddy's own message queue with text, images, files, and quotes **preserved**, and pauses automatic sending. The composer is then cleared. Queued content is kept per conversation and can be sent, edited, or deleted. Quick phrases can be created, edited, and managed in bulk in Enhance, then sent from the composer toolbar; sending does not delete them.
 
@@ -274,7 +274,6 @@ Current exports use your password, a fresh random salt, and AES-256-GCM encrypti
 ## Security and privacy
 
 - **Local data first:** account backups, themes, and local configuration are not uploaded in the background. Login and credit features access the corresponding client’s official APIs, and updates access GitHub / Gitee Releases. Explicit model connectivity tests send requests and the corresponding API key to the third-party model service you configured.
-- **Error diagnostics are enabled by default:** the **Send error diagnostics** switch in About controls both remote Sentry error reporting and local redacted renderer logs to help diagnose version and compatibility issues. Reports are redacted and truncated; remote reports exclude accounts, session contents, tokens, and API keys. Turn diagnostics off at any time in About, or use `WORKDADDY_TELEMETRY=0` / `1` as an explicit startup override.
 
 A separate `SECURITY.md` may provide an expanded threat model; when it is not included, this section serves as the privacy and security overview.
 

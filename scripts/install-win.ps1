@@ -34,28 +34,7 @@ $dataRoot = Join-Path $env:APPDATA 'WorkDaddy'
 $dataDir = if ($Profile -eq 'workbuddy-cn') { $dataRoot } else { Join-Path $dataRoot ('profiles\' + $Profile) }
 $uiPort = (@{'workbuddy-cn'=47832; 'workbuddy-ai'=47833; 'codebuddy-cn'=47834; 'codebuddy-intl'=47835})[$Profile]
 $env:WBSWITCH_PORT = [string]$uiPort
-$sentryReporter = Join-Path $SrcDir 'sentry-report.js'
-$nodeBin = $null
 $preserveExistingLifecycle = $false
-
-# WorkBuddy 通常自带 Node；安装失败上报不依赖 npm 或 Electron。
-try {
-  $managedNodeRoot = Join-Path $env:USERPROFILE '.workbuddy\binaries\node\versions'
-  $nodeBin = Get-ChildItem -Path $managedNodeRoot -Filter 'node.exe' -File -Recurse -ErrorAction SilentlyContinue |
-    Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
-} catch {}
-if (-not $nodeBin) {
-  try { $nodeBin = (Get-Command node -ErrorAction SilentlyContinue).Source } catch {}
-}
-
-function Send-Sentry {
-  param([string]$Stage, [string]$Message, [int]$ExitCode = 0)
-  if (-not $nodeBin -or -not (Test-Path $sentryReporter)) { return }
-  try {
-    $extra = @{ exitCode = $ExitCode } | ConvertTo-Json -Compress
-    & $nodeBin $sentryReporter --stage $Stage --message $Message --extra-json $extra *> $null
-  } catch {}
-}
 
 # PowerShell 5.1 can throw a Win32 host exception when the host cmdlet emits CJK text
 # through a UTF-8 cmd console. Write directly to .NET's console stream instead.
@@ -97,12 +76,10 @@ try {
       Write-InstallLine '  检测到已验证的管理员权限旧服务：保留当前运行实例，并继续安装。'
     } catch {
       Write-InstallLine ('错误：安装被后台进程阻止。无法确认并停止当前 WorkDaddy；请先退出 WorkBuddy。详情: ' + $stopError)
-      Send-Sentry 'windows-install-stop-lifecycle' $stopError 2
       exit 2
     }
   } else {
     Write-InstallLine ('错误：无法停止当前 WorkDaddy 后台进程。请先退出 WorkBuddy 后重试。详情: ' + $stopError)
-    Send-Sentry 'windows-install-stop-lifecycle' $stopError 2
     exit 2
   }
 }
@@ -110,7 +87,6 @@ try {
 # 1) 复制（排除开发/临时文件；node_modules/ws 随包带入）
 if (-not (Test-Path (Join-Path $SrcDir 'daemon.js'))) {
   Write-InstallLine '错误：源目录中找不到 daemon.js，请从仓库 scripts/ 目录运行本脚本。'
-  Send-Sentry 'windows-install-missing-files' '安装源目录中找不到 daemon.js' 1
   exit 1
 }
 New-Item -ItemType Directory -Force -Path $targetScripts | Out-Null
@@ -124,7 +100,6 @@ if ([StringComparer]::OrdinalIgnoreCase.Equals($sourceFull, $targetFull)) {
   $launcherToReplace = Join-Path $targetScripts 'launcher.cmd'
   if (-not (Release-VerifiedLauncherLock -LauncherPath $launcherToReplace)) {
     Write-InstallLine "复制前无法释放 launcher.cmd 文件锁: $launcherToReplace"
-    Send-Sentry 'windows-install-launcher-lock' "无法释放 launcher.cmd 文件锁: $launcherToReplace" 2
     exit 2
   }
   $copyArgs = @($SrcDir, $targetScripts, '/E', '/XF', '*.log', '.DS_Store', '/XD', (Join-Path $SrcDir 'win\probe'), '/R:2', '/W:1')
@@ -133,7 +108,6 @@ if ([StringComparer]::OrdinalIgnoreCase.Equals($sourceFull, $targetFull)) {
   $rc = $LASTEXITCODE
   if ($rc -ge 8) {
     Write-InstallLine "复制失败（robocopy=$rc）"
-    Send-Sentry 'windows-install-copy' "robocopy 复制失败 (code=$rc)" $rc
     exit 2
   }
 }
@@ -158,7 +132,6 @@ try {
   Write-InstallLine '  自启：已禁用（已清理 WorkDaddy / WorkDaddy AI 登录启动项）'
 } catch {
   Write-InstallLine ('  自启清理失败（可忽略，之后手动双击 launcher.cmd 即可）: ' + $_.Exception.Message)
-  Send-Sentry 'windows-install-autostart-cleanup' ('清理登录自启失败: ' + $_.Exception.Message) 0
 }
 
 # 4) 启动（daemon + 以 CDP 模式重启 WorkBuddy + 注入）
@@ -201,7 +174,6 @@ try {
   if (Test-Path $logoIco) { Write-InstallLine ('  图标         : ' + $logoIco) }
 } catch {
   Write-InstallLine ('  桌面快捷方式创建失败（可忽略，之后可手动创建）: ' + $_.Exception.Message)
-  Send-Sentry 'windows-install-shortcut' ('创建桌面快捷方式失败: ' + $_.Exception.Message) 0
 }
 
 Write-InstallLine '=============================================================='

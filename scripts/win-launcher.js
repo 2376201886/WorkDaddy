@@ -48,7 +48,6 @@ if (process.platform === 'win32') {
     process.exit(5);
   }
 }
-const { captureMessage, captureException } = require('./sentry-report.js');
 const { getProfile, profileDataDir, isCodeBuddyBinary } = require('./profiles.js');
 const { isTargetForProfile } = require('./cdp-targets.js');
 const { replaceFileWithRetry } = require('./atomic-file-write.js');
@@ -241,8 +240,8 @@ function powershellQuote(value) {
   return "'" + String(value).replace(/'/g, "''") + "'";
 }
 
-async function reportAndExit(code, message, stage = 'windows-launcher') {
-  try { await captureMessage(message, { stage, extra: { exitCode: code } }); } catch (_) {}
+async function reportAndExit(code, message) {
+  if (message) log('launcher 退出(' + code + '): ' + message);
   process.exit(code);
 }
 
@@ -430,7 +429,7 @@ function powershellLiteral(value) {
   return "'" + String(value).replace(/'/g, "''") + "'";
 }
 
-// 通过 CIM 查询当前 profile 主程序的路径、父 PID 和命令行；命令行正文绝不写入日志/Sentry。
+// 通过 CIM 查询当前 profile 主程序的路径、父 PID 和命令行；命令行正文绝不写入日志。
 function getWorkBuddyProcesses() {
   if (process.platform !== 'win32') return [];
   const names = [...PROFILE_PROCESS_NAMES].map((name) => `\"${name}\"`).join(',');
@@ -1336,33 +1335,6 @@ let nativeDiscoveryState = null;
 let nativeWatchdogAttempts = [];
 let nativeLaunchState = null;
 
-function nativeWorkBuddyProcessSummary() {
-  const summary = { queryStatus: null, count: 0, withPath: 0, uniquePathCount: 0 };
-  try {
-    const result = runNativeHelper(['--list-workbuddy', '--profile', PROFILE.id]);
-    summary.queryStatus = result.status;
-    if (result.status !== 0) return summary;
-    const rows = JSON.parse(String(result.stdout || '[]'));
-    if (!Array.isArray(rows)) return summary;
-    const paths = [];
-    summary.count = rows.length;
-    for (const row of rows) {
-      const value = String(row && row.path || '').trim();
-      if (!value) continue;
-      summary.withPath += 1;
-      if (!paths.some((item) => sameWindowsPath(item, value))) paths.push(value);
-    }
-    summary.uniquePathCount = paths.length;
-  } catch (error) {
-    summary.errorCode = String(error && error.code || 'query-failed').slice(0, 80);
-  }
-  return summary;
-}
-
-function nativeWorkBuddyDiscoverySummary() {
-  return nativeDiscoveryState ? { ...nativeDiscoveryState } : { completed: false };
-}
-
 function nativeWorkBuddyRunning() {
   const result = runNativeHelper(['--check-workbuddy', '--profile', PROFILE.id]);
   if (result.status === 10) return true;
@@ -1489,69 +1461,7 @@ async function stopVerifiedLegacyManagedLifecycle(bundledNode) {
   return true;
 }
 
-async function nativeDaemonDiagnostics() {
-  const result = {
-    uiPort: UI_PORT,
-    watchdogAttempts: nativeWatchdogAttempts.map((item) => ({ ...item })),
-    watchdogPidFile: { present: false, valid: false, pid: null },
-    daemonLockFile: { present: false },
-  };
-  try {
-    result.listeners = listenerPids(UI_PORT);
-  } catch (error) {
-    result.listenerErrorCode = String(error && error.code || 'query-failed').slice(0, 80);
-  }
-  try {
-    const pid = readWatchdogPid();
-    result.watchdogPidFile = { present: pid !== null, valid: pid !== null, pid };
-  } catch (_) {
-    result.watchdogPidFile = { present: true, valid: false, pid: null };
-  }
-  try { result.daemonLockFile.present = fs.existsSync(path.join(DATA_DIR, '.daemon.lock')); } catch (_) {}
-  try {
-    const status = await readStatus();
-    const identity = readDaemonIdentity();
-    result.status = status ? {
-      reachable: true,
-      ok: status.ok === true,
-      pid: Number.isSafeInteger(status.pid) ? status.pid : null,
-      profileMatches: Boolean(status.profile && status.profile.id === PROFILE.id),
-      dataDirMatches: Boolean(status.dataDir && sameWindowsPath(status.dataDir, DATA_DIR)),
-      versionMatches: status.version === identity.version,
-      buildMatches: status.buildId === identity.buildId,
-      privilege: String(status.privilege || 'unknown').slice(0, 32),
-    } : { reachable: false };
-    result.statusPidMatchesListener = Boolean(status && Array.isArray(result.listeners) && result.listeners.length === 1 && status.pid === result.listeners[0]);
-  } catch (error) {
-    result.status = { reachable: false, errorCode: String(error && error.code || 'invalid-response').slice(0, 80) };
-  }
-  return result;
-}
 
-async function nativeCdpDiagnostics() {
-  const ports = await Promise.all(cdpPortCandidates().map(async (port) => {
-    const [version, targets] = await Promise.all([httpGet(port, '/json/version'), httpGet(port, '/json/list')]);
-    let targetCount = null;
-    let profileTarget = false;
-    if (targets && targets.status === 200) {
-      try {
-        const rows = JSON.parse(targets.body || '[]');
-        if (Array.isArray(rows)) {
-          targetCount = rows.length;
-          profileTarget = rows.some((target) => isTargetForProfile(target, PROFILE));
-        }
-      } catch (_) {}
-    }
-    return {
-      port,
-      versionStatus: version ? version.status : null,
-      targetsStatus: targets ? targets.status : null,
-      targetCount,
-      profileTarget,
-    };
-  }));
-  return { ports, launch: nativeLaunchState ? { ...nativeLaunchState } : null };
-}
 
 function nativeDaemonStatusMatches(status) {
   const identity = readDaemonIdentity();
@@ -1649,8 +1559,6 @@ async function ensureDaemonNative(nodeBin) {
   status = await waitWithProgress();
   if (status) return true;
   const error = new Error('等待 WorkDaddy 后台服务启动超时');
-  error.sentryStage = 'windows-native-launcher-daemon-timeout';
-  error.sentryExtra = { daemon: await nativeDaemonDiagnostics() };
   throw error;
 }
 
@@ -1724,13 +1632,6 @@ async function waitForWorkBuddyCdpNative(binary) {
       const error = new Error('WorkBuddy 启动进程异常退出' +
         (nativeLaunchState.errorCode ? '（' + nativeLaunchState.errorCode + '）' : '（退出码 ' + nativeLaunchState.exitCode + ' / 0x' + (nativeLaunchState.exitCode >>> 0).toString(16).toUpperCase().padStart(8, '0') + '）'));
       error.exitCode = 14;
-      error.sentryStage = 'windows-native-launcher-workbuddy-exit';
-      error.sentryExtra = {
-        cdpPort: CDP_PORT,
-        launch: { ...nativeLaunchState },
-        processes: nativeWorkBuddyProcessSummary(),
-        discovery: nativeWorkBuddyDiscoverySummary(),
-      };
       throw error;
     }
     if (!restartedAfterHandoff && !retriedAfterUpdate && handoffExited && nativeWorkBuddyRunning()) {
@@ -1768,11 +1669,6 @@ async function nativeStartupMain() {
     wb = findWorkBuddyNative();
     if (!wb) {
       const error = new Error('未找到安装时选择的 WorkBuddy 客户端；请重新运行 WorkDaddy 安装程序修改路径');
-      error.sentryStage = 'windows-native-launcher-workbuddy-path';
-      error.sentryExtra = {
-        discovery: nativeWorkBuddyDiscoverySummary(),
-        processes: nativeWorkBuddyProcessSummary(),
-      };
       throw error;
     }
   }
@@ -1791,19 +1687,7 @@ async function nativeStartupMain() {
   }
 
   const ok = await waitForWorkBuddyCdpNative(wb);
-  if (!ok) {
-    await captureMessage('等待 WorkBuddy CDP 端口超时', {
-      stage: 'windows-native-launcher-cdp-timeout',
-      extra: {
-        cdpPort: CDP_PORT,
-        timeoutMs: CDP_STARTUP_TIMEOUT_MS,
-        cdp: await nativeCdpDiagnostics(),
-        processes: nativeWorkBuddyProcessSummary(),
-        discovery: nativeWorkBuddyDiscoverySummary(),
-      },
-    }).catch(() => {});
-    return 3;
-  }
+  if (!ok) return 3;
   await sleep(1200);
   await injectNowOrPending();
   log('WorkBuddy 已由原生入口启动，组件注入已请求');
@@ -1817,11 +1701,7 @@ if (require.main === module && process.env.WBSWITCH_NATIVE_LAUNCHER === '1') {
   nativeStartupMain().then((code) => process.exit(code)).catch((error) => {
     log('原生启动路径异常: ' + (error && error.stack || error));
     console.error(error && error.message || error);
-    captureException(error, {
-      stage: error && error.sentryStage || 'windows-native-launcher-uncaught',
-      extra: error && error.sentryExtra || {},
-    })
-      .catch(() => {}).finally(() => process.exit(nativeStartupExitCode(error)));
+    process.exit(nativeStartupExitCode(error));
   });
 } else if (require.main === module) (async () => {
   // 入口级 breadcrumb 必须先于 Node/PowerShell/进程探测写出，避免管理员启动时
@@ -1889,17 +1769,13 @@ if (require.main === module && process.env.WBSWITCH_NATIVE_LAUNCHER === '1') {
   } else {
     log('等待 ' + (CDP_STARTUP_TIMEOUT_MS / 1000) + ' 秒未检测到调试端口 ' + CDP_PORT);
     console.log('等待超时：未检测到调试端口 ' + CDP_PORT + '。可手动执行：cd /d ' + path.dirname(wb) + ' && "' + wb + '" --remote-debugging-port=' + CDP_PORT);
-    await captureMessage('等待 ' + (CDP_STARTUP_TIMEOUT_MS / 1000) + ' 秒未检测到 WorkBuddy CDP 端口', {
-      stage: 'windows-launcher-cdp-timeout',
-      extra: { cdpPort: CDP_PORT, workBuddy: wb, timeoutMs: CDP_STARTUP_TIMEOUT_MS, processes: processDiagnostics(wb) },
-    }).catch(() => {});
   }
   process.exit(ok ? 0 : 3);
 })().catch((e) => {
   log('launcher 异常: ' + (e && e.stack || e));
   console.error(WBS_BRAND + ' 启动异常: ' + (e && e.message || e));
   showWindowsMessageBox(WBS_BRAND, '启动失败：' + (e && e.message || e) + '\n\n详细信息已写入 launcher.log。');
-  captureException(e, { stage: 'windows-launcher-uncaught' }).catch(() => {}).finally(() => process.exit(4));
+  process.exit(4);
 });
 
 module.exports = {
