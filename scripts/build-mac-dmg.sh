@@ -592,7 +592,18 @@ rm -rf -- "$MOUNT_DIR/.fseventsd"
 # 占位目录，避免 Finder 把系统元数据目录当作安装内容显示。
 mkdir -p "$MOUNT_DIR/.fseventsd"
 chflags hidden "$MOUNT_DIR/.background" "$MOUNT_DIR/.fseventsd" 2>/dev/null || true
-hdiutil detach "$DMG_DEVICE" >/dev/null
+# CI 无 GUI 会话时 Spotlight/mdworker 可能短暂占用卷导致 detach 报 Resource busy
+# （2026-12-10 实测 codebuddy-cn DMG 构建因此整体失败）。先正常卸载并重试，
+# 仍失败再强制卸载；convert 只读写入的 RW 镜像文件，卷残留不影响产物正确性。
+DMG_DETACHED=0
+for _ in 1 2 3 4 5; do
+  if hdiutil detach "$DMG_DEVICE" >/dev/null 2>&1; then DMG_DETACHED=1; break; fi
+  sleep 1
+done
+if [ "$DMG_DETACHED" -ne 1 ]; then
+  echo "==> detach 重试后仍被占用，强制卸载"
+  hdiutil detach "$DMG_DEVICE" -force >/dev/null 2>&1 || true
+fi
 DMG_DEVICE=""
 rm -f "$OUT"
 hdiutil convert "$RW_DMG" -ov -format UDZO -imagekey zlib-level=9 -o "$OUT" >/dev/null
