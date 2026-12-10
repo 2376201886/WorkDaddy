@@ -479,9 +479,18 @@ function createSessionDb(options = {}) {
   };
 }
 
+// CodeBuddy/WorkBuddy 在新建任务时就会写入一条 Pending 空草稿（无标题、无消息）；
+// 官方历史列表不展示它，WorkDaddy 也不应把它当作用户会话或自动同步它。
+function isEmptyPendingDraftRow(row) {
+  return String(row && row.status || '') === 'Pending'
+    && !String(row && row.title || '').trim()
+    && !String(row && row.custom_title || '').trim();
+}
+
 module.exports = {
   bindCliSql,
   createSessionDb,
+  isEmptyPendingDraftRow,
   normalizeSessionIdBatch,
   parameterCount,
 };

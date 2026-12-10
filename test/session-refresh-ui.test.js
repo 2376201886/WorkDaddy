@@ -8,7 +8,7 @@ const source = fs.readFileSync(path.join(__dirname, '../scripts/inject.js'), 'ut
 const flush = () => new Promise(resolve => setImmediate(resolve));
 
 function harness() {
-  const requests = [], masks = [];
+  const requests = [], masks = [], events = [];
   const list = { innerHTML: 'existing rows', scrollTop: 12 };
   let active = true, renders = 0, counts = 0;
   const ctx = vm.createContext({
@@ -18,14 +18,14 @@ function harness() {
     sessionsPane: { classList: { contains: () => active }, querySelector: () => list },
     sessionsState: { range: 'all', list: [{ id: 'old' }], selected: {}, wsExpanded: { workspace: 8 }, batchMode: false },
     api(url) { return new Promise((resolve, reject) => requests.push({ url, resolve, reject })); },
-    renderSessions() { renders++; list.innerHTML = 'rendered'; list.scrollTop = 0; ctx.body.scrollTop = 0; },
-    updateSessCount() { counts++; }, setSessBatchBar() {}, esc: text => text,
+    renderSessions() { renders++; var batch = !!ctx.sessionsState.batchMode; events.push(['render', batch]); list.innerHTML = batch ? '<input class="wbs-sess-check">' : 'rendered'; list.scrollTop = 0; ctx.body.scrollTop = 0; },
+    updateSessCount() { counts++; }, setSessBatchBar(on) { events.push(['batchbar', !!on]); }, esc: text => text,
   });
   const start = source.indexOf('    function canRefreshSessions(');
   const end = source.indexOf('    function loadAutomationSyncSetting()', start);
   assert.ok(start > 0 && end > start, 'refresh guards and loader must be available');
   vm.runInContext(source.slice(start, end), ctx);
-  return { ctx, requests, list, masks, setActive(value) { active = value; }, renders: () => renders, counts: () => counts };
+  return { ctx, requests, list, masks, events, setActive(value) { active = value; }, renders: () => renders, counts: () => counts };
 }
 
 test('returning to a built session tab requests a silent refresh and the poll uses disposed build timers', () => {
@@ -57,6 +57,19 @@ test('silent reconciliation preserves expanded groups and the scroll position at
   assert.equal(h.list.scrollTop, 47);
   assert.equal(h.ctx.body.scrollTop, 81);
   assert.equal(h.renders(), 1);
+});
+
+test('a full reload exits batch mode before rendering so deleted rows leave no checkboxes', async () => {
+  const h = harness();
+  h.ctx.sessionsState.batchMode = true;
+  h.ctx.sessionsState.selected = { gone: true };
+  const run = h.ctx.loadSessions();
+  h.requests[0].resolve({ sessions: [{ id: 'remaining' }], totalBytes: 3 });
+  await run;
+  assert.deepEqual(h.events, [['batchbar', false], ['render', false]]);
+  assert.doesNotMatch(h.list.innerHTML, /wbs-sess-check/);
+  assert.equal(h.ctx.sessionsState.batchMode, false);
+  assert.equal(h.ctx.sessionsState.selected.gone, undefined);
 });
 
 test('hidden panels, inactive tabs, selections, batch operations and visible dialogs suspend silent refresh', () => {

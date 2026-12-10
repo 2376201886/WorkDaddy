@@ -21,6 +21,7 @@ function harness() {
   });
   vm.runInContext([
     section('    function filteredSessions()', '    // 按空间分组渲染'),
+    section('    function sessionCopyAccountLabel(', '    function renderSessionCopyProgress('),
     section('    function renderSessions()', '    function updateAutoCopyAllButton()'),
     section('    function bindSessEvents(', '    function updateSessCount()'),
     section('    function updateSessCount()', '    // 人性化时间'),
@@ -46,6 +47,38 @@ test('size filter excludes exact thresholds and unknown sizes; select-all operat
   assert.equal(ctx.selectedSessIds().length, 0);
   ctx.sessionsState.minBytes = 500 * 1024 ** 2; ctx.renderSessions();
   assert.match(control('#wbs-sess-list').innerHTML, /当前筛选下没有会话/);
+});
+
+test('batch mode is the only switch that renders session checkboxes', () => {
+  const { ctx, control } = harness();
+  ctx.sessionsState.minBytes = 0;
+  ctx.sessionsState.list = [{ id: 'one', cwd: '/repo', title: 'one', totalBytes: 1 }];
+  ctx.sessionsState.batchMode = true;
+  ctx.renderSessions();
+  assert.match(control('#wbs-sess-list').innerHTML, /wbs-sess-check/);
+  assert.match(control('#wbs-sess-list').innerHTML, /wbs-ws-check/);
+  ctx.sessionsState.batchMode = false;
+  ctx.renderSessions();
+  assert.doesNotMatch(control('#wbs-sess-list').innerHTML, /wbs-sess-check|wbs-ws-check/);
+});
+
+test('all-accounts view labels same-named workspaces with their account', () => {
+  const { ctx, control } = harness();
+  ctx.sessionsState.uid = '';
+  ctx.sessionsState.minBytes = 0;
+  ctx.sessionsState.accounts = [
+    { uid: 'account-a', nickname: '账号甲' },
+    { uid: 'account-b', nickname: '账号乙' },
+  ];
+  ctx.sessionsState.list = [
+    { id: 'a1', cwd: '/repo', title: 'a', totalBytes: 1, user_id: 'account-a' },
+    { id: 'b1', cwd: '/repo', title: 'b', totalBytes: 1, user_id: 'account-b' },
+  ];
+  ctx.renderSessions();
+  const html = control('#wbs-sess-list').innerHTML;
+  assert.equal((html.match(/class="wbs-sess-group"/g) || []).length, 2);
+  assert.match(html, /账号甲/);
+  assert.match(html, /账号乙/);
 });
 
 test('session summary formats large counts and emphasizes numeric values', () => {

@@ -13,6 +13,8 @@ function harness(rules, owner = 'source') {
   const jobs = [], events = [];
   const ctx = vm.createContext({ sessionAccountAmbiguous,
     DATA_DIR: 'fixture', log() {}, isAutoCopySessionSelected: lib.isAutoCopySessionSelected,
+    PROFILE: { kind: 'workbuddy' },
+    reloadCodeBuddyIdePages: () => { events.push('ide-reload'); return 1; },
     isValidSessionId: id => !!id,
     readBody: async req => req.body,
     json: (_, status, body) => ({ status, body }),

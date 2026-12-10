@@ -204,7 +204,14 @@ function wdCompatWindowsExeCandidates(options = {}) {
 }
 
 function wdCompatExeCandidates() {
-  if (process.env.WORKDADDY_WB_EXE) return [process.env.WORKDADDY_WB_EXE];
+  // 用户显式指定的 WorkBuddy 可执行文件仍然最优先；但历史遗留的环境变量可能指向
+  // 已删除的 versions 目录（issue #5：取钥无候选可用，全部账号降级「(已加密)」）。
+  // 路径不存在时忽略该变量、回落自动探测，并在 daemon.log 留痕。
+  const explicitExe = process.env.WORKDADDY_WB_EXE;
+  if (explicitExe) {
+    if (fs.existsSync(explicitExe)) return [explicitExe];
+    wdCompatLog(`WORKDADDY_WB_EXE 指向的路径不存在，忽略该变量并回退自动探测: ${explicitExe}`);
+  }
   const home = os.homedir();
   if (IS_MAC) {
     const apps = [];
@@ -362,6 +369,18 @@ const AUTH_FILE = process.env.WBSWITCH_AUTH_FILE !== undefined
 const LOGOUT_MARKER = `${AUTH_FILE}.logged-out`;
 const EXPLICIT_AUTH_FILE = process.env.WBSWITCH_AUTH_FILE !== undefined;
 const DYNAMIC_AUTH_DISCOVERY = ACTIVE_PROFILE.kind !== 'codebuddy' && !EXPLICIT_AUTH_FILE && !!ACTIVE_PROFILE.authFile && !!ACTIVE_PROFILE.capabilities.accounts;
+
+// issue #4：陈旧的 WBSWITCH_AUTH_FILE 覆盖会让每次切换都写到客户端从不读取的
+// 旧路径，daemon 却记录成功。启动横幅必须显式暴露覆盖来源与路径分歧。
+function authFileOverrideNotice() {
+  const override = process.env.WBSWITCH_AUTH_FILE;
+  if (override === undefined) return '';
+  const profileAuthFile = ACTIVE_PROFILE.authFile;
+  const mismatch = !!profileAuthFile && path.resolve(override) !== path.resolve(profileAuthFile);
+  return `[auth] WBSWITCH_AUTH_FILE 覆盖登录文件路径: ${override}` +
+    (profileAuthFile ? ` (profile 默认: ${profileAuthFile})` : '') +
+    (mismatch ? '，两者不一致——若客户端并不读取该路径，切换会写入无效位置，请删除该环境变量' : '');
+}
 
 function authDir(file = AUTH_FILE) {
   return file ? path.dirname(path.resolve(file)) : null;
@@ -2109,6 +2128,13 @@ function switchTo(dataDir, uid, log = () => {}) {
   }
   // Legacy call shape retained for source-compatible launchers: retireLogoutMarker(log);
   retireLogoutMarker(log, target);
+  // WorkBuddy 5.12.x 的 FileAuthenticationStorage 只监听 auth 目录里固定文件名的
+  // 变更；tmp+rename 在部分 Windows 文件系统上只汇报临时文件名，客户端不会重新
+  // 读取登录态。清理退出标记后 touch 固定文件，确保最后收到的是 canonical 事件。
+  try {
+    const now = new Date();
+    fs.utimesSync(target, now, new Date(now.getTime() + 1000));
+  } catch (_) { /* touch 失败不影响切换文件已写入的结果 */ }
   updateMeta(dataDir, {
     uid: String(acct.uid),
     type: acct.type,
@@ -2145,6 +2171,7 @@ module.exports = {
   writeModelBackup,
   AUTH_FILE,
   authDir,
+  authFileOverrideNotice,
   safeAuthFileName,
   normalizeAuthDomain,
   tokenIssuerOrigin,

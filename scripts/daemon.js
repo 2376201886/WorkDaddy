@@ -84,6 +84,7 @@ const WebSocketCtor = globalThis.WebSocket || (wsLib && (wsLib.WebSocket || wsLi
 const {
   AUTH_FILE,
   authDir,
+  authFileOverrideNotice,
   listAuthRecords,
   currentAuthFile,
   resolveCurrentAuth,
@@ -184,7 +185,7 @@ const { createCodeBuddyNative } = require('./codebuddy-native.js');
 const { recoverNativeSession } = require('./codebuddy-native-recovery.js');
 const { createCodeBuddySessionStore, readConversationStatuses, listRecentConversations } = require('./codebuddy-session-store.js');
 const { classifyTarget, looksLikeWbFamilyTarget, isTargetForProfile, selectPageTarget, selectIdeTargets } = require('./cdp-targets.js');
-const { createSessionDb, normalizeSessionIdBatch, parameterCount } = require('./session-db.js');
+const { createSessionDb, isEmptyPendingDraftRow, normalizeSessionIdBatch, parameterCount } = require('./session-db.js');
 const { createDirtyIndex } = require('./session-dirty.js');
 const {
   createEncryptedExport,
@@ -560,9 +561,13 @@ const primaryAccountStore = createPrimaryAccountStore(DATA_DIR, (uid) => fs.exis
 // 1.2.100：面板高度上限避开 WorkBuddy 顶部 64px 拖拽区，并增加「恢复默认高度」入口。
 // 1.3.0：MINOR。面板高度按窗口顶部拖拽区实测调整（最大 innerHeight-80，最小 400 保证一行账号完整可见）。
 // 1.3.1：面板高度「恢复默认」移到主题页，移除双击把手的重置手势。
+// 1.3.2：切号 touch/等待 reconcile 修复 WorkBuddy 5.12.x 回写旧账号；删除后复选框残留修复；
+//         全部账号空间组显示账号名；过滤 Pending 空草稿（列表与自动复制）；
+//         WORKDADDY_WB_EXE 指向不存在路径时回退自动探测（#5），启动日志披露 WBSWITCH_AUTH_FILE 覆盖（#4）；
+//         修复 CodeDaddy 主题页永远没有「面板高度/恢复默认」卡（被嵌进壁纸分支字符串）。
 // SemVer 2.0.0：PATCH 只放修复；兼容新增功能用 MINOR（1.3.0 起按此执行）。
-const DAEMON_VERSION = '1.3.1';
-const DAEMON_BUILD_ID = 'release-1.3.1-panel-reset-theme';
+const DAEMON_VERSION = '1.3.2';
+const DAEMON_BUILD_ID = 'release-1.3.2-switch-sessions';
 const usageReporter = createUsageReporter({ profile: PROFILE.id, version: DAEMON_VERSION });
 configureAutomationRuntime({version: DAEMON_VERSION, profileId: PROFILE.id, platform: process.platform});
 const automationDiscovery = createAutomationDiscovery({
@@ -2954,6 +2959,20 @@ async function cdpLoop() {
   }
 }
 
+// CodeDaddy/CodeBuddy IDE 的账号菜单读取渲染层缓存；原生会话切换成功后必须
+// 刷新 IDE 页面，否则菜单里的账号名/积分仍是上一个账号的。
+function reloadCodeBuddyIdePages() {
+  let reloaded = 0;
+  for (const entry of idePages.values()) {
+    if (entry.closed || !entry.ws || entry.ws.readyState !== 1) continue;
+    try {
+      ideSend(entry, 'Page.reload', { ignoreCache: false }).catch(() => {});
+      reloaded++;
+    } catch (_) {}
+  }
+  return reloaded;
+}
+
 async function reloadWorkBuddyPage(options = {}) {
   if (!cdp.connected) throw new Error('CDP 未连接，无法自动刷新窗口');
   const withTimeout = (promise, ms, label) => new Promise((resolve, reject) => {
@@ -2985,7 +3004,9 @@ async function reloadWorkBuddyPage(options = {}) {
   let navigationPlan = null;
   if (options.account && PROFILE.kind === 'workbuddy') {
     try {
-      navigationPlan = await withTimeout(readRendererAccountSnapshot(options.account.uid), 10000, '读取切换后的 WorkBuddy 账号');
+      // WorkBuddy 5.12.x 通过目录 watcher 异步重读登录文件；写入后立即读取
+      // profile 可能仍拿到旧账号。短暂轮询，等客户端完成 reconcile 再导航。
+      navigationPlan = await withTimeout(waitForRendererAccountSnapshot(options.account.uid), 10000, '读取切换后的 WorkBuddy 账号');
     } catch (_) {
       log('[cdp] 账号快照导航失败，回退页面刷新');
     }
@@ -3069,6 +3090,24 @@ async function readRendererAccountSnapshot(expectedUid) {
   const url = new URL(profile.href);
   url.searchParams.set('accountSnapshot', encodeURIComponent(JSON.stringify(snapshot)));
   return { snapshot, url: url.href };
+}
+
+// 外部写入登录文件后，WorkBuddy 的 FileAuthenticationStorage 会在 watcher
+// 回调里异步 reconcile。刷新前短暂轮询 profile，避免在客户端仍持有旧账号时
+// 提前 reload，把旧登录态又 hydrate 回首屏。
+async function waitForRendererAccountSnapshot(expectedUid, timeoutMs = 2200) {
+  const deadline = Date.now() + timeoutMs;
+  let lastError = null;
+  for (;;) {
+    try {
+      return await readRendererAccountSnapshot(expectedUid);
+    } catch (error) {
+      lastError = error;
+    }
+    if (Date.now() >= deadline) break;
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+  throw lastError || new Error('切换后的 WorkBuddy 账号未就绪');
 }
 
 const WORKBUDDY_TARGET = IS_WIN ? null : readWorkBuddyTarget({ dataDir: DATA_DIR, profileId: PROFILE.id });
@@ -6322,7 +6361,9 @@ async function buildAutoCopyPlan(sourceUid, targetUid, requestedSessionIds = [])
     [source]
   );
   const workspaceSet = new Set(rules.workspaces.map(canonicalWorkspace));
-  const selectedRows = rows.filter((row) => requested.has(String(row.id || '')) || isAutoCopySessionSelected(rules, row));
+  // 空草稿没有可同步内容；除非用户显式点名，否则不进复制计划。
+  const selectedRows = rows.filter((row) => requested.has(String(row.id || '')) || isAutoCopySessionSelected(rules, row))
+    .filter((row) => requested.has(String(row.id || '')) || !isEmptyPendingDraftRow(row));
   const mappings = getAutoCopyMappings(
     DATA_DIR,
     selectedRows.map((row) => {
@@ -12520,7 +12561,9 @@ function handleApi(req, res) {
         // Account totals deliberately include sessions hidden by either filter.
         const totalBytes = allSessions.every(row => typeof row.totalBytes === 'number' && Number.isFinite(row.totalBytes))
           ? allSessions.reduce((sum, row) => sum + row.totalBytes, 0) : null;
-        const sessions = rangeMs ? allSessions.filter(row => Number(row.last_activity_at ?? row.updated_at ?? row.created_at) >= rangeMs) : allSessions;
+        // 空草稿（Pending、无标题、无消息文件）不进会话列表；账号总额仍包含它们。
+        const sessions = (rangeMs ? allSessions.filter(row => Number(row.last_activity_at ?? row.updated_at ?? row.created_at) >= rangeMs) : allSessions)
+          .filter((row) => !(isEmptyPendingDraftRow(row) && !Number(row.totalBytes)));
         const currentRules = uid
           ? (rulesByUid[uid] || (() => {
               const rules = getAutoCopyRules(DATA_DIR, uid);
@@ -13703,9 +13746,21 @@ function handleApi(req, res) {
             // readiness promise (which can take the full 5s timeout on a slow
             // renderer). The pending injection remains in place and the copy
             // worker will yield on it before touching session files.
-            await reloadWorkBuddyPage({ waitForInjection: false, account: acct });
-            reloaded = true;
-            log('[switch] 已通过 CDP 刷新 WorkBuddy 窗口');
+            if (PROFILE.kind === 'codebuddy') {
+              // CodeDaddy/CodeBuddy IDE 的账号菜单读取渲染层缓存；原生会话切换
+              // 成功后必须刷新 IDE 页面，否则菜单仍显示上一个账号的名称。
+              const ideReloads = reloadCodeBuddyIdePages();
+              if (ideReloads > 0) {
+                reloaded = true;
+                log(`[switch] 已刷新 ${ideReloads} 个 CodeBuddy IDE 页面`);
+              } else {
+                log('[switch] 未发现已连接的 CodeBuddy IDE 页面，跳过窗口刷新');
+              }
+            } else {
+              await reloadWorkBuddyPage({ waitForInjection: false, account: acct });
+              reloaded = true;
+              log('[switch] 已通过 CDP 刷新 WorkBuddy 窗口');
+            }
             // 某些 renderer 不发送 Page.loadEventFired；给正常 load 事件
             // 留出时间后再兜底派发，避免在空白页面上启动自动化任务。
             const fallbackNavigationSerial = mainFrameNavigationSerial;
@@ -14109,6 +14164,8 @@ const sessionCwdRepairTimer = setInterval(() => {
 sessionCwdRepairTimer.unref && sessionCwdRepairTimer.unref();
 log('WorkBuddy 多账号切换器启动 (CDP 模式)');
 log(`登录信息文件: ${currentAuthFile() || '(未唯一确认)'}`);
+const authOverrideNotice = authFileOverrideNotice();
+if (authOverrideNotice) log(authOverrideNotice);
 log(`备份目录: ${DATA_DIR}`);
 updateDebug('daemon-start', { authFile: currentAuthFile(), dataDir: DATA_DIR, appPath: IS_WIN ? WORKDADDY_DIR_WIN : macWorkDaddyAppPath(), apiPort: UI_PORT_BASE });
 

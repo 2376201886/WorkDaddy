@@ -1,6 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const { spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -276,6 +277,82 @@ test('Windows encrypted-field lookup keeps WorkBuddy key providers available for
     'C:\\Users\\tester\\AppData\\Local\\Programs\\WorkBuddyAI\\WorkBuddyAI.exe',
   ]);
   assert.equal(candidates.includes('C:\\Users\\tester\\AppData\\Local\\Programs\\CodeBuddy CN\\CodeBuddy CN.exe'), false);
+});
+
+/** 独立子进程里加载 lib.js（HOME/APPDATA 指向临时目录），返回 JSON 结果。 */
+function runLibInChild(root, expression, envExtra = {}) {
+  const script = `const lib=require(${JSON.stringify(path.join(__dirname, '..', 'scripts', 'lib.js'))}); process.stdout.write(JSON.stringify(${expression}))`;
+  const result = spawnSync(process.execPath, ['-e', script], {
+    encoding: 'utf8',
+    env: {
+      ...process.env,
+      HOME: root,
+      LOCALAPPDATA: path.join(root, 'AppData', 'Local'),
+      APPDATA: path.join(root, 'AppData', 'Roaming'),
+      XDG_DATA_HOME: path.join(root, '.local', 'share'),
+      XDG_CONFIG_HOME: path.join(root, '.config'),
+      ...envExtra,
+    },
+  });
+  assert.equal(result.status, 0, result.stderr);
+  return JSON.parse(result.stdout || 'null');
+}
+
+test('WORKDADDY_WB_EXE pointing at a missing install falls back to auto discovery', () => {
+  // 独立子进程 + 隔离的数据目录：忽略变量时的取钥留痕只允许落进临时 daemon.log。
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'workdaddy-compat-exe-'));
+  const platformLogDir = process.platform === 'win32'
+    ? path.join(root, 'AppData', 'Roaming', 'WorkDaddy')
+    : process.platform === 'darwin'
+      ? path.join(root, 'Library', 'Application Support', 'WorkDaddy')
+      : path.join(root, '.config', 'WorkDaddy');
+  fs.mkdirSync(platformLogDir, { recursive: true });
+  try {
+    // 历史遗留变量指向已删除的 versions 目录时不得短路候选发现（issue #5）。
+    const missing = path.join(root, 'versions', '9.9.9', 'WorkBuddy.exe');
+    const fallback = runLibInChild(root, 'lib.wdCompatExeCandidates()', { WORKDADDY_WB_EXE: missing });
+    assert.ok(Array.isArray(fallback) && fallback.length > 0, '回退自动探测后候选不得为空');
+    assert.ok(!fallback.includes(missing));
+    assert.match(
+      fs.readFileSync(path.join(platformLogDir, 'daemon.log'), 'utf8'),
+      /WORKDADDY_WB_EXE 指向的路径不存在/
+    );
+    // 仍存在的显式路径保持最高优先，行为不变。
+    const existing = path.join(root, 'WorkBuddy.exe');
+    fs.writeFileSync(existing, '');
+    assert.deepEqual(runLibInChild(root, 'lib.wdCompatExeCandidates()', { WORKDADDY_WB_EXE: existing }), [existing]);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('stale WBSWITCH_AUTH_FILE override is surfaced for the daemon startup banner', () => {
+  // issue #4：覆盖指向客户端不读的旧路径时，启动日志必须暴露覆盖值与路径分歧。
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'workdaddy-auth-notice-'));
+  try {
+    assert.equal(runLibInChild(root, 'lib.authFileOverrideNotice()', { WBSWITCH_PROFILE: 'workbuddy-cn' }), '');
+    const stale = path.join(root, '.workbuddy', 'auth', 'workbuddy-desktop.info');
+    const notice = runLibInChild(root, 'lib.authFileOverrideNotice()', {
+      WBSWITCH_PROFILE: 'workbuddy-cn',
+      WBSWITCH_AUTH_FILE: stale,
+    });
+    assert.ok(notice.includes(stale));
+    assert.match(notice, /profile 默认/);
+    assert.match(notice, /不一致/);
+    // 覆盖与 profile 默认一致时只披露来源，不制造额外警示。
+    const profileDefault = path.join(
+      runLibInChild(root, 'lib.authDir()', { WBSWITCH_PROFILE: 'workbuddy-cn' }),
+      'workbuddy-desktop.info'
+    );
+    const consistent = runLibInChild(root, 'lib.authFileOverrideNotice()', {
+      WBSWITCH_PROFILE: 'workbuddy-cn',
+      WBSWITCH_AUTH_FILE: profileDefault,
+    });
+    assert.ok(consistent.includes(profileDefault));
+    assert.doesNotMatch(consistent, /不一致/);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test('account backup keeps both legacy plaintext and encrypted source bytes unchanged', () => {

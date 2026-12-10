@@ -28,6 +28,7 @@ function harness(t, withPlanner = false) {
   const syncCacheMap = new Map();
   const dirtyIndex = createDirtyIndex(); dirtyIndex.markBaseline('one');
   const ctx = { codeBuddyFiles: null, assertSessionAccountIdentity, sanitizeSessionCopyError, ...lib, sessionSync, fs, path, crypto, DATA_DIR: root, PROFILE: { dataRoot: root, kind: 'workbuddy' }, createDirtyIndex,
+    isEmptyPendingDraftRow: require('../scripts/session-db.js').isEmptyPendingDraftRow,
     sessionCopyRowRevision: row => JSON.stringify([
       String(row && row.id || ''), String(row && row.user_id || ''),
       Number(row && row.updated_at || 0), Number(row && row.last_activity_at || 0),
@@ -247,7 +248,7 @@ test('stale active-session lifecycle markers are cleared after an equal payload 
     sourceRevision: revision({ ...sourceRow, updated_at: 7, last_activity_at: 7 }),
     targetRevision: revision(targetRow),
   });
-  const ctx = { codeBuddyFiles: null, assertSessionAccountIdentity, sanitizeSessionCopyError,
+  const ctx = { codeBuddyFiles: null, assertSessionAccountIdentity, sanitizeSessionCopyError, isEmptyPendingDraftRow: require('../scripts/session-db.js').isEmptyPendingDraftRow,
     ...lib, fs, path, DATA_DIR: root, PROFILE: { dataRoot: root }, sessionSync,
     createDirtyIndex, getSessionSyncCache: () => new Map(),
     setTimeout, clearTimeout,
@@ -342,7 +343,7 @@ test('automatic copy planning drops revision-stable mappings before workers', as
     targetId: 'b', fingerprintVersion: 3, sourceRevision: revision(sourceRow), targetRevision: revision(target),
   });
   let targetQueries = 0;
-  const makeContext = () => ({ assertSessionAccountIdentity, ...lib, fs, path, DATA_DIR: root, createDirtyIndex, setTimeout, clearTimeout, SESSION_COPY_COLUMNS: ['id', 'user_id', 'cwd', 'title', 'custom_title', 'status', 'updated_at', 'last_activity_at'], sessionCopyRowRevision: revision,
+  const makeContext = () => ({ assertSessionAccountIdentity, isEmptyPendingDraftRow: require('../scripts/session-db.js').isEmptyPendingDraftRow, ...lib, fs, path, DATA_DIR: root, createDirtyIndex, setTimeout, clearTimeout, SESSION_COPY_COLUMNS: ['id', 'user_id', 'cwd', 'title', 'custom_title', 'status', 'updated_at', 'last_activity_at'], sessionCopyRowRevision: revision,
     sqliteQuery: async (_, params) => { if (String(params[0]) === 'two') targetQueries++; return [String(params[0]) === 'one' ? { ...sourceRow } : { ...target }]; } });
   const start = source.indexOf('function sessionCopyContentRevision(');
   let ctx = makeContext();
@@ -390,7 +391,7 @@ test('initialized clean mappings ignore legacy source revision drift', async t =
     sourceRevision: revision({ ...sourceRow, updated_at: 7, last_activity_at: 7 }),
     targetRevision: revision(targetRow),
   });
-  const ctx = { codeBuddyFiles: null, assertSessionAccountIdentity, sanitizeSessionCopyError, ...lib, fs, path, DATA_DIR: root, createDirtyIndex,
+  const ctx = { codeBuddyFiles: null, assertSessionAccountIdentity, sanitizeSessionCopyError, isEmptyPendingDraftRow: require('../scripts/session-db.js').isEmptyPendingDraftRow, ...lib, fs, path, DATA_DIR: root, createDirtyIndex,
     SESSION_COPY_COLUMNS: ['id', 'user_id', 'cwd', 'title', 'custom_title', 'status', 'updated_at', 'last_activity_at'],
     sessionCopyRowRevision: revision,
     sqliteQuery: async (_, params) => [String(params[0]) === 'one' ? { ...sourceRow } : { ...targetRow }],
@@ -417,7 +418,7 @@ test('automatic copy planning reuses a stable cross-account mapping without a wo
   lib.setAutoCopyMapping(root, lineage, 'two', {
     targetId: 'b', fingerprintVersion: 3, sourceRevision: revision(previousSource), targetRevision: revision(target),
   });
-  const ctx = { codeBuddyFiles: null, assertSessionAccountIdentity, sanitizeSessionCopyError, ...lib, DATA_DIR: root, setTimeout, clearTimeout, SESSION_COPY_COLUMNS: ['id', 'user_id', 'cwd', 'title', 'custom_title', 'status', 'updated_at', 'last_activity_at'], sessionCopyRowRevision: revision,
+  const ctx = { codeBuddyFiles: null, assertSessionAccountIdentity, sanitizeSessionCopyError, isEmptyPendingDraftRow: require('../scripts/session-db.js').isEmptyPendingDraftRow, ...lib, DATA_DIR: root, setTimeout, clearTimeout, SESSION_COPY_COLUMNS: ['id', 'user_id', 'cwd', 'title', 'custom_title', 'status', 'updated_at', 'last_activity_at'], sessionCopyRowRevision: revision,
     sqliteQuery: async (_, params) => [String(params[0]) === 'one' ? { ...sourceRow } : { ...target }] };
   const start = source.indexOf('function sessionCopyContentRevision(');
   vm.runInNewContext(source.slice(start, source.indexOf('const autoCopyJobs', start)), ctx);
@@ -445,7 +446,7 @@ test('automatic copy planning ignores target activation lifecycle drift', async 
   lib.setAutoCopyMapping(root, lineage, 'two', {
     targetId: 'b', fingerprintVersion: 3, sourceRevision: revision(sourceRow), targetRevision: revision({ ...sourceRow, id: 'b', user_id: 'two' }),
   });
-  const ctx = { codeBuddyFiles: null, assertSessionAccountIdentity, sanitizeSessionCopyError, ...lib, fs, path, DATA_DIR: root, createDirtyIndex,
+  const ctx = { codeBuddyFiles: null, assertSessionAccountIdentity, sanitizeSessionCopyError, isEmptyPendingDraftRow: require('../scripts/session-db.js').isEmptyPendingDraftRow, ...lib, fs, path, DATA_DIR: root, createDirtyIndex,
     SESSION_COPY_COLUMNS: ['id', 'user_id', 'cwd', 'title', 'custom_title', 'status', 'updated_at', 'last_activity_at'],
     sessionCopyRowRevision: revision,
     sqliteQuery: async (_, params) => [String(params[0]) === 'one' ? sourceRow : targetRow],
@@ -476,7 +477,7 @@ test('source activation-only updated_at drift clears dirty state without a snaps
     targetRevision: revision(targetRow),
   });
   let snapshotReads = 0;
-  const ctx = { codeBuddyFiles: null, assertSessionAccountIdentity, sanitizeSessionCopyError,
+  const ctx = { codeBuddyFiles: null, assertSessionAccountIdentity, sanitizeSessionCopyError, isEmptyPendingDraftRow: require('../scripts/session-db.js').isEmptyPendingDraftRow,
     ...lib, fs, path, DATA_DIR: root, PROFILE: { dataRoot: root }, createDirtyIndex,
     setTimeout, clearTimeout, getSessionSyncCache: () => new Map(),
     SESSION_COPY_COLUMNS: ['id', 'user_id', 'cwd', 'title', 'custom_title', 'status', 'updated_at', 'last_activity_at'],
@@ -496,7 +497,7 @@ test('source activation-only updated_at drift clears dirty state without a snaps
 
 test('active sync status ignores a recent job for another target account', () => {
   const start = source.indexOf('function activeAutoCopyJob(');
-  const ctx = { codeBuddyFiles: null, assertSessionAccountIdentity, sanitizeSessionCopyError,
+  const ctx = { codeBuddyFiles: null, assertSessionAccountIdentity, sanitizeSessionCopyError, isEmptyPendingDraftRow: require('../scripts/session-db.js').isEmptyPendingDraftRow,
     Date: { now: () => 10000 },
     autoCopyJobs: new Map([
       ['other', { id: 'other', targetUid: 'two', status: 'done', finishedAt: 9900, startedAt: 9000 }],
@@ -516,7 +517,7 @@ test('explicitly requested open session is planned without regular auto-copy rul
     custom_title: '', status: 'completed', created_at: 1, updated_at: 7, last_activity_at: 7,
   };
   const targetRow = { ...sourceRow, id: 'other-session', user_id: 'two' };
-  const ctx = { codeBuddyFiles: null, assertSessionAccountIdentity, sanitizeSessionCopyError,
+  const ctx = { codeBuddyFiles: null, assertSessionAccountIdentity, sanitizeSessionCopyError, isEmptyPendingDraftRow: require('../scripts/session-db.js').isEmptyPendingDraftRow,
     ...lib, fs, path, DATA_DIR: root,
     SESSION_COPY_COLUMNS: ['id', 'user_id', 'cwd', 'title', 'custom_title', 'status', 'updated_at', 'last_activity_at'],
     sessionCopyRowRevision: row => JSON.stringify([
@@ -556,7 +557,7 @@ test('requested unchanged open session resolves its mapping without entering the
     sourceRevision: revision(sourceRow), targetRevision: revision(targetRow),
   });
   let targetQueries = 0;
-  const ctx = { codeBuddyFiles: null, assertSessionAccountIdentity, sanitizeSessionCopyError,
+  const ctx = { codeBuddyFiles: null, assertSessionAccountIdentity, sanitizeSessionCopyError, isEmptyPendingDraftRow: require('../scripts/session-db.js').isEmptyPendingDraftRow,
     ...lib, fs, path, DATA_DIR: root, createDirtyIndex,
     SESSION_COPY_COLUMNS: ['id', 'user_id', 'cwd', 'title', 'custom_title', 'status', 'updated_at', 'last_activity_at'],
     sessionCopyRowRevision: revision,
@@ -582,7 +583,7 @@ test('stable mappings clear legacy lifecycle dirty markers before planning', asy
   const targetRow = { ...sourceRow, id: 'b', user_id: 'two' };
   const revision = row => JSON.stringify([String(row.id), String(row.user_id), Number(row.updated_at || 0), Number(row.last_activity_at || 0), String(row.status || ''), String(row.title || ''), String(row.custom_title || '')]);
   lib.setAutoCopyMapping(root, lineage, 'two', { targetId: 'b', fingerprintVersion: 3, sourceRevision: revision(sourceRow), targetRevision: revision(targetRow) });
-  const ctx = { codeBuddyFiles: null, assertSessionAccountIdentity, sanitizeSessionCopyError, ...lib, fs, path, DATA_DIR: root, createDirtyIndex, setTimeout, SESSION_COPY_COLUMNS: ['id', 'user_id', 'cwd', 'title', 'custom_title', 'status', 'updated_at', 'last_activity_at'], sessionCopyRowRevision: revision, sqliteQuery: async (_, params) => [String(params[0]) === 'one' ? { ...sourceRow } : { ...targetRow }] };
+  const ctx = { codeBuddyFiles: null, assertSessionAccountIdentity, sanitizeSessionCopyError, isEmptyPendingDraftRow: require('../scripts/session-db.js').isEmptyPendingDraftRow, ...lib, fs, path, DATA_DIR: root, createDirtyIndex, setTimeout, SESSION_COPY_COLUMNS: ['id', 'user_id', 'cwd', 'title', 'custom_title', 'status', 'updated_at', 'last_activity_at'], sessionCopyRowRevision: revision, sqliteQuery: async (_, params) => [String(params[0]) === 'one' ? { ...sourceRow } : { ...targetRow }] };
   const start = source.indexOf('function sessionCopyContentRevision(');
   vm.runInNewContext(source.slice(start, source.indexOf('const autoCopyJobs', start)), ctx);
   assert.equal((await ctx.buildAutoCopyPlan('one', 'two')).length, 0);

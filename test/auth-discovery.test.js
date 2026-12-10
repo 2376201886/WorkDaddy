@@ -47,8 +47,8 @@ function auth(uid, issuer, lastLogin = false) {
   };
 }
 
-function run(root, dataDir, code, profile = 'workbuddy-cn') {
-  const script = `const lib=require(${JSON.stringify(path.join(__dirname, '..', 'scripts', 'lib.js'))}); ${code}`;
+function run(root, dataDir, code, profile = 'workbuddy-cn', prelude = '') {
+  const script = `${prelude}\nconst lib=require(${JSON.stringify(path.join(__dirname, '..', 'scripts', 'lib.js'))}); ${code}`;
   const result = spawnSync(process.execPath, ['-e', script], {
     encoding: 'utf8',
     env: {
@@ -282,6 +282,28 @@ test('recorded canonical auth target may be reused by another account in the sam
     const switched = run(f.root, f.dataDir, 'process.stdout.write(JSON.stringify(lib.switchTo(process.env.WBSWITCH_DATA_DIR,"target")))');
     assert.equal(switched.authFile, canonical);
     assert.equal(JSON.parse(fs.readFileSync(canonical, 'utf8')).account.uid, 'target');
+  } finally {
+    fs.rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+test('switch touches the canonical auth file so the running client watcher reloads it', () => {
+  const f = fixture();
+  try {
+    const canonical = path.join(f.authDir, 'workbuddy-desktop.info');
+    fs.writeFileSync(canonical, JSON.stringify(auth('current', 'https://www.workbuddy.cn/auth/realms/copilot')));
+    fs.mkdirSync(path.join(f.dataDir, 'accounts'), { recursive: true });
+    fs.writeFileSync(path.join(f.dataDir, 'accounts', 'target.info'), JSON.stringify(auth('target', 'https://www.workbuddy.cn/auth/realms/copilot')));
+    const touched = run(
+      f.root,
+      f.dataDir,
+      'lib.switchTo(process.env.WBSWITCH_DATA_DIR,"target"); process.stdout.write(JSON.stringify(touched));',
+      'workbuddy-cn',
+      `const fs=require('fs'); const touched=[]; const original=fs.utimesSync.bind(fs);
+       fs.utimesSync=(file, atime, mtime)=>{ touched.push(String(file)); return original(file, atime, mtime); };`
+    );
+    assert.ok(touched.some((file) => path.resolve(file) === path.resolve(canonical)),
+      'tmp+rename alone may only report the temp filename on Windows; the canonical file must be touched');
   } finally {
     fs.rmSync(f.root, { recursive: true, force: true });
   }

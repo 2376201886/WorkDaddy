@@ -20,6 +20,9 @@ function harness(options = {}) {
   } }, wb: options.missingApi ? undefined : { account: { profile: async () => {
     profileReads++;
     if (options.profileThrows) throw new Error('synthetic-secret');
+    if (Array.isArray(options.profileSequence)) {
+      return options.profileSequence[Math.min(profileReads - 1, options.profileSequence.length - 1)];
+    }
     return live;
   } } } };
   const boot = () => {
@@ -78,6 +81,17 @@ test('switch rebuilds the first-screen account from the matching live profile', 
   assert.equal(next.searchParams.get('extra'), 'a&b');
   assert.equal(next.hash, '#chat');
   assert.deepEqual(h.calls.map(c => c.method).filter(m => m.startsWith('Page.') && m !== 'Page.getFrameTree'), ['Page.navigate']);
+});
+
+test('snapshot retries while the client reconciles the externally written auth file', async () => {
+  const h = harness({ profileSequence: [
+    { uid: 'old', nickname: '旧账号', type: 'personal' },
+    { uid: 'target', nickname: '新账号', type: 'personal' },
+  ] });
+  assert.equal(await h.run(), true);
+  assert.equal(h.initial().uid, 'target');
+  assert.equal(h.reads(), 2);
+  assert.equal(h.calls.some(c => c.method === 'Page.reload'), false);
 });
 
 for (const options of [

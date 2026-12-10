@@ -10749,16 +10749,16 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         if (!silent) {
           sessionsState.selected = {};
           sessionsState.wsExpanded = {};
+          // 删除/筛选后重新加载时先退出批量模式再渲染，避免列表残留勾选框。
+          if (sessionsState.batchMode) {
+            sessionsState.batchMode = false;
+            setSessBatchBar(false);
+          }
         }
         renderSessions();
         if (silent) {
           listEl.scrollTop = listScroll;
           body.scrollTop = bodyScroll;
-        }
-        // 筛选变化后退出批量模式（勾选框隐藏 + 恢复工具栏右侧按钮）
-        if (!silent && sessionsState.batchMode) {
-          sessionsState.batchMode = false;
-          setSessBatchBar(false);
         }
         updateSessCount();
       }).catch(function (e) {
@@ -10851,6 +10851,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         if (taskShown >= tasks.length && tasks.length > SESS_WS_INIT) html += '<button class="wbs-sess-more" type="button" data-action="collapse" data-ws="__TASKS__">收起</button>';
         html += '</div>';
       }
+      var allAccounts = sessionsState.uid === '';
       wsOrder.forEach(function (groupKey) {
         var group = groups[groupKey];
         var arr = group.items;
@@ -10860,10 +10861,14 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         var checkedAll = arr.every(function (s) { return sessionsState.selected[s.id]; });
         var workspaceMarked = arr.some(function (s) { return !!s.autoCopyWorkspace; });
         var autoWorkspace = group.cwd === '(未指定空间)' ? '' : autoCopyButton('workspace', group.cwd, group.uid, workspaceMarked, false);
+        // 全部账号视图会按账号拆出同名空间；组标题补账号名，避免看起来是三份重复数据。
+        var accountLabel = allAccounts ? sessionCopyAccountLabel(group.uid) : '';
+        var groupTitle = group.cwd + (accountLabel ? ' · 账号：' + accountLabel : '');
         html += '<div class="wbs-sess-group">' +
           '<div class="wbs-sess-group-head">' +
           (batch ? '<input type="checkbox" class="wbs-ws-check" data-ws="' + escAttr(groupKey) + '"' + (checkedAll ? ' checked' : '') + '>' : '') +
-          '<span class="wbs-sess-group-name" title="' + escAttr(group.cwd) + '"><span class="wbs-sess-group-type">空间</span>' + esc(shortWs(group.cwd)) + '</span>' +
+          '<span class="wbs-sess-group-name" title="' + escAttr(groupTitle) + '"><span class="wbs-sess-group-type">空间</span>' + esc(shortWs(group.cwd)) + '</span>' +
+          (accountLabel ? '<span class="wbs-sess-group-account" title="账号：' + escAttr(accountLabel) + '">' + esc(accountLabel) + '</span>' : '') +
           (batch ? '' : autoWorkspace) +
           '<span class="wbs-sess-group-count">' + arr.length + '</span>' +
           '</div>';
@@ -12181,7 +12186,17 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         '<button type="button" class="wbs-modal-btn" id="wbs-panel-size-reset">恢复默认</button>' +
         '</div>' +
         '<div class="wbs-pcard-sub">拖动面板顶部边缘可调整高度。</div>' +
-        '</div>');
+        '</div>') +
+        // 面板高度/恢复默认对所有客户端通用：上面这张卡在壁纸分支字符串里，CodeBuddy
+        // （nativeComposer）走不到，主题页永远没有恢复默认入口（CodeDaddy 缺失的根因）。
+        // 这里为 CodeBuddy 补一份同款卡；WorkBuddy 分支保持原 DOM 不变，避免双 id。
+        (codeBuddyTheme ? '<div class="wbs-pcard wbs-settings-card wbs-panel-size-card" id="wbs-panel-size-card" style="display:none">' +
+        '<div class="wbs-settings-row">' +
+        '<span class="wbs-pcard-title">面板高度</span>' +
+        '<button type="button" class="wbs-modal-btn" id="wbs-panel-size-reset">恢复默认</button>' +
+        '</div>' +
+        '<div class="wbs-pcard-sub">拖动面板顶部边缘可调整高度。</div>' +
+        '</div>' : '');
       wireThemePane();
       var panelSizeReset = typeof themePane.querySelector === 'function'
         ? themePane.querySelector('#wbs-panel-size-reset') : null;
@@ -20056,6 +20071,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '.wbs-sess-group-head{display:flex;align-items:center;gap:6px;padding:2px 2px 6px;border-bottom:1px dashed var(--wb-border-subtle,#eee);margin-bottom:4px}',
     '.wbs-sess-group-head input{accent-color:#fff;flex-shrink:0}',
     '.wbs-sess-group-name{font-size:12px;font-weight:700;color:var(--wb-color-text-primary,#1f1f1f);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}',
+    '.wbs-sess-group-account{flex:0 1 auto;min-width:0;max-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:10px;font-weight:500;color:var(--wb-icon-tertiary,#999);background:var(--wb-bg-tertiary,#f0f0f0);border-radius:9px;padding:1px 7px}',
     '.wbs-sess-group-type{flex-shrink:0;font-size:10px;font-weight:600;color:var(--wb-icon-secondary,#666);background:var(--wb-bg-tertiary,#f0f0f0);border-radius:5px;padding:2px 6px;margin-right:6px;letter-spacing:.5px}',
     '.wbs-sess-group-count{font-size:10px;color:var(--wb-icon-tertiary,#999);background:var(--wb-bg-tertiary,#f0f0f0);border-radius:9px;padding:1px 7px}',
     '.wbs-sess-more{width:100%;padding:5px 8px;margin-top:4px;border:1px dashed var(--wb-border-default,#e5e5e5);border-radius:8px;background:transparent;color:var(--wb-icon-secondary,#555);font-size:11px;cursor:pointer;transition:all .15s;line-height:1}',

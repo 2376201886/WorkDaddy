@@ -61,7 +61,10 @@ test('session and account selectors escape every text and attribute sink', () =>
   assert.equal((sessions.match(/escAttr\(s\.id\)/g) || []).length, 3);
   assert.equal((sessions.match(/esc\(title\)/g) || []).length, 2);
   assert.equal((sessions.match(/esc\(fmtHumanTime\(/g) || []).length, 2);
-  assert.match(sessions, /title="' \+ escAttr\(group\.cwd\)/);
+  assert.match(sessions, /title="' \+ escAttr\(groupTitle\)/);
+  assert.match(sessions, /escAttr\(accountLabel\)/);
+  assert.match(sessions, /esc\(accountLabel\)/);
+  assert.doesNotMatch(sessions, /title="' \+ groupTitle/);
   assert.match(sessions, /esc\(shortWs\(group\.cwd\)\)/);
   assert.doesNotMatch(sessions, /data-(?:auto-key|auto-uid|id)="' \+ (?:key|uid|s\.id)/);
 });
