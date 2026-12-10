@@ -11,10 +11,16 @@ function harness() {
   let active = { uid: 'a' }, reloadPriority = 0;
   const switches = [], jobs = [], phases = [], themeTargets = [];
   const ctx = {
-    PROFILE: { kind: 'workbuddy' }, DATA_DIR: '/synthetic', log() {},
-    cdp: { connected: true }, cdpSend: async () => ({ result: { value: false } }),
+    PROFILE: { kind: 'workbuddy' }, DATA_DIR: '/synthetic', log() {}, setTimeout, clearTimeout,
+    cdp: { connected: true }, cdpSend: async (method, params) => {
+      if (method === 'Runtime.evaluate' && params && params.expression.includes('account.profile')) {
+        return { result: { value: { uid: active.uid, nickname: 'synthetic', type: 'personal', href: 'file:///app/index.html' } } };
+      }
+      return { result: { value: false } };
+    },
     preserveAccountSwitchTheme: async uid => { themeTargets.push(uid); },
     currentAccount: () => active, switchAccountForProfile: (uid) => { assert.equal(themeTargets.at(-1), uid, 'appearance is prepared before replacing the account'); switches.push(uid); return (active = { uid }); },
+    readRendererAccountSnapshot: async () => ({}),
     reloadWorkBuddyPage: async () => {}, pendingAutomationAccountSwitch: null,
     dispatchAutomationEvent() {}, mainFrameNavigationSerial: 1,
     beginRendererReloadPriority: () => { reloadPriority++; return () => { reloadPriority--; }; },

@@ -2990,6 +2990,14 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '当前登录文件无法唯一确认，已拒绝退出登录': 'The current login file cannot be uniquely identified; logout rejected',
     '原生登录态已切换，无需重启客户端': 'Native login session switched; no restart needed',
     '登录文件已切换，请刷新窗口使新账号生效': 'Login file switched; refresh the window to apply the new account',
+    '登录文件已切换，需要重启 WorkBuddy 后生效': 'Login file switched; restart WorkBuddy to apply the new account',
+    '新账号尚未在 WorkBuddy 中生效，请重启客户端后重试自动化任务': 'The new account has not taken effect in WorkBuddy yet; restart the client and retry the automation task',
+    '需要重启 WorkBuddy': 'Restart WorkBuddy required',
+    '切换结果已保存，但当前 WorkBuddy 版本不会在刷新页面后重新加载登录态。重启客户端后，左下角账号才会更新。': 'The switch was saved, but this WorkBuddy version does not reload the signed-in account after a page refresh. Restart the client to update the account shown in the bottom-left corner.',
+    '稍后': 'Later',
+    '立即重启': 'Restart now',
+    '重启请求已发送，请等待客户端重新打开': 'Restart requested. Waiting for the client to reopen.',
+    '重启失败：': 'Restart failed: ',
     '已切换并触发窗口刷新': 'Switched and the window refresh was triggered',
     '跨工作区会话请在对应项目窗口的历史中查看': 'Cross-workspace sessions appear in the history of that project window',
     '同步到其他账号': 'Sync to another account',
@@ -13796,13 +13804,17 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
                     .then(function (switched) {
                       if (cancelled) return;
                       closeLoginModal(mask);
-                      toast(
-                        switched && switched.reloaded
-                          ? '已登录并切换到「' + (switched.nickname || uid) + '」'
-                          : '已登录「' + (switched.nickname || uid) + '」，请刷新 WorkBuddy 窗口',
-                        false,
-                        root
-                      );
+                      if (switched && switched.restartRequired) {
+                        showSwitchRestartModal();
+                      } else {
+                        toast(
+                          switched && switched.reloaded
+                            ? '已登录并切换到「' + (switched.nickname || uid) + '」'
+                            : '已登录「' + (switched.nickname || uid) + '」，请刷新 WorkBuddy 窗口',
+                          false,
+                          root
+                        );
+                      }
                       setBuildTimeout(refresh, 1500);
                     })
                     .catch(function (e) {
@@ -13895,10 +13907,14 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       });
     }
     function applyTheme(id) {
+      var body = { id: id, nativeOnly: typeof CAPS !== 'undefined' && CAPS.nativeComposer };
+      // CodeDaddy 的面板可能挂在 IDE workbench（cdp-ide），主 CDP 连接未必存在；
+      // 带上发起页 URL，daemon 才能把主题应用到用户正在看的窗口。
+      try { if (typeof location !== 'undefined' && location && location.href) body.pageUrl = location.href; } catch (_) {}
       return api('/api/theme-apply', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ id: id, nativeOnly: typeof CAPS !== 'undefined' && CAPS.nativeComposer }),
+        body: JSON.stringify(body),
       });
     }
     // 壁纸控件仅在毛玻璃下显示；保留默认主题下上传壁纸的兼容目标。
@@ -18359,6 +18375,51 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       return { warn: false, label: fmtDateTime(expiresAt) };
     }
 
+    // WorkBuddy 5.13+ 主进程不再重读外部写入的登录文件。切号文件虽已替换，
+    // 但当前窗口仍由旧身份支撑；这里只提示并让用户主动重启，不在 /api/switch
+    // 内自动退出客户端（遵循正常切号不重启客户端的约定，#6）。
+    function showSwitchRestartModal() {
+      var existing = document.getElementById('wbs-switch-restart-modal');
+      if (existing && existing.parentNode) existing.parentNode.removeChild(existing);
+      var mask = document.createElement('div');
+      mask.className = 'wbs-modal-mask';
+      mask.id = 'wbs-switch-restart-modal';
+      mask.innerHTML =
+        '<div class="wbs-modal" role="dialog" aria-modal="true" aria-labelledby="wbs-switch-restart-title">' +
+        '<div class="wbs-modal-title" id="wbs-switch-restart-title">' + esc(t('需要重启 WorkBuddy')) + '</div>' +
+        '<div class="wbs-modal-body">' + esc(t('切换结果已保存，但当前 WorkBuddy 版本不会在刷新页面后重新加载登录态。重启客户端后，左下角账号才会更新。')) + '</div>' +
+        '<div class="wbs-switch-restart-status" id="wbs-switch-restart-status" role="status" aria-live="polite"></div>' +
+        '<div class="wbs-modal-actions"><button class="wbs-modal-btn" type="button" id="wbs-switch-restart-later">' + esc(t('稍后')) + '</button>' +
+        '<button class="wbs-modal-btn wbs-modal-ok" type="button" id="wbs-switch-restart-now">' + esc(t('立即重启')) + '</button></div>' +
+        '</div>';
+      (root || document.body).appendChild(mask);
+      var status = mask.querySelector('#wbs-switch-restart-status');
+      var later = mask.querySelector('#wbs-switch-restart-later');
+      var restart = mask.querySelector('#wbs-switch-restart-now');
+      function close() { if (mask.parentNode) mask.parentNode.removeChild(mask); }
+      later.addEventListener('click', close);
+      mask.addEventListener('click', function (ev) { if (ev.target === mask) close(); });
+      restart.addEventListener('click', function () {
+        if (restart.disabled) return;
+        restart.disabled = true;
+        later.disabled = true;
+        status.className = 'wbs-switch-restart-status is-pending';
+        status.textContent = t('正在重启客户端…');
+        api('/api/client/relaunch', { method: 'POST' }).then(function (result) {
+          if (!result || !result.ok) throw new Error((result && result.error) || '请求失败');
+          status.className = 'wbs-switch-restart-status is-pending';
+          status.textContent = t('重启请求已发送，请等待客户端重新打开');
+          later.textContent = t('关闭');
+          later.disabled = false;
+        }).catch(function (err) {
+          status.className = 'wbs-switch-restart-status is-error';
+          status.textContent = t('重启失败：') + (err && err.message ? err.message : err);
+          restart.disabled = false;
+          later.disabled = false;
+        });
+      });
+    }
+
     function render(data) {
       var previous = state.accounts;
       var currentChanged = previous.length > 0 && (state.current && state.current.uid) !== (data.current && data.current.uid);
@@ -18474,15 +18535,21 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
               var automationCopied = (automationSync && automationSync.copied || 0) + (officialAutomationSync && officialAutomationSync.copied || 0);
               var automationChanged = automationCopied + (officialAutomationSync && officialAutomationSync.updated || 0) + (officialAutomationSync && officialAutomationSync.removed || 0);
               var automationError = (automationSync && automationSync.error) || (officialAutomationSync && officialAutomationSync.error);
-              // 兜底文案优先用 daemon 返回的 hint：codebuddy 走原生会话替换，切换即时生效
-              // （无需重启/刷新），"重启后生效"只适用于 WorkBuddy 文件替换且 CDP 刷新失败的场景。
-              toast(
-                automationError ? '已切换为「' + (r.nickname || r.uid) + '」，' + automationError : r.reloaded
-                  ? (automationChanged ? '已切换为「' + (r.nickname || r.uid) + '」，' + t('已同步定时任务') : autoCopy && autoCopy.jobId ? '已切换为「' + (r.nickname || r.uid) + '」，正在同步已标记会话…' : '已切换为「' + (r.nickname || r.uid) + '」，开始领取积分…')
-                  : (r.hint || '已切换为「' + (r.nickname || r.uid) + '」，重启后生效'),
-                !!automationError,
-                root
-              );
+              // WorkBuddy 5.13+ 主进程不会重读登录文件：daemon 会返回 restartRequired，
+              // 此时必须提示用户重启，不能继续显示“已切换”的成功 toast。
+              if (r.restartRequired) {
+                showSwitchRestartModal();
+              } else {
+                // 兜底文案优先用 daemon 返回的 hint：codebuddy 走原生会话替换，切换即时生效
+                // （无需重启/刷新），"重启后生效"只适用于 WorkBuddy 文件替换且 CDP 刷新失败的场景。
+                toast(
+                  automationError ? '已切换为「' + (r.nickname || r.uid) + '」，' + automationError : r.reloaded
+                    ? (automationChanged ? '已切换为「' + (r.nickname || r.uid) + '」，' + t('已同步定时任务') : autoCopy && autoCopy.jobId ? '已切换为「' + (r.nickname || r.uid) + '」，正在同步已标记会话…' : '已切换为「' + (r.nickname || r.uid) + '」，开始领取积分…')
+                    : (r.hint || '已切换为「' + (r.nickname || r.uid) + '」，重启后生效'),
+                  !!automationError,
+                  root
+                );
+              }
               if (autoCopy && autoCopy.jobId) pollAutoCopyJob(autoCopy.jobId, r.nickname || r.uid);
               setBuildTimeout(refresh, 1500);
             })
@@ -19558,7 +19625,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '.wbs-resize-handle:hover::before,.wbs-resize-handle:focus-visible::before,.wbs-resize-handle.is-dragging::before{opacity:.72}',
     '.wbs-panel:hover .wbs-resize-handle::before{opacity:.32}',
     '.wbs-resize-handle:focus-visible{box-shadow:inset 0 0 0 2px color-mix(in srgb,var(--wb-accent-blue,#4f86ff) 45%,transparent);border-radius:8px}',
-    '.wbs-root.wbs-panel-light,[data-wbs-appearance="light"]{color-scheme:light;--wb-bg-primary:#fff;--wb-bg-secondary:#fff;--wb-bg-tertiary:#f2f2f2;--wb-bg-popover:#fff;--wb-bg-input:#fff;--wb-bg-hover:#f5f5f5;--wb-bg-active:#eee;--wb-border-subtle:#f0f0f0;--wb-border-default:#e5e5e5;--wb-border-hover:#ccc;--wb-border-strong:#ccc;--wb-color-text-primary:#1f1f1f;--wb-color-text-secondary:#666;--wb-color-text-tertiary:#999;--wb-icon-secondary:#666;--wb-icon-tertiary:#999;--wb-button-primary-bg:#1f1f1f;--wb-button-primary-fg:#fff;--wb-button-primary-bg-hover:#333;--wb-button-primary-bg-disabled:#eee;--wb-button-primary-fg-disabled:#999}',
+    '.wbs-root.wbs-panel-light,[data-wbs-appearance="light"],.wbs-credit-summary-popover[data-wbs-profile^="codebuddy-"]{color-scheme:light;--wb-bg-primary:#fff;--wb-bg-secondary:#fff;--wb-bg-tertiary:#f2f2f2;--wb-bg-popover:#fff;--wb-bg-input:#fff;--wb-bg-hover:#f5f5f5;--wb-bg-active:#eee;--wb-border-subtle:#f0f0f0;--wb-border-default:#e5e5e5;--wb-border-hover:#ccc;--wb-border-strong:#ccc;--wb-color-text-primary:#1f1f1f;--wb-color-text-secondary:#666;--wb-color-text-tertiary:#999;--wb-icon-secondary:#666;--wb-icon-tertiary:#999;--wb-button-primary-bg:#1f1f1f;--wb-button-primary-fg:#fff;--wb-button-primary-bg-hover:#333;--wb-button-primary-bg-disabled:#eee;--wb-button-primary-fg-disabled:#999}',
     '.wbs-panel-light .wbs-panel{background:var(--wb-bg-popover);color:var(--wb-color-text-primary)}',
     // CodeBuddy 的面板跟随官方浅色/深色；原生深色下必须在根节点同层覆盖
     // 组件变量，否则宿主的深色文字规则会落在浅色面板上，形成白底浅字。
@@ -19628,7 +19695,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '.wbs-credit-tip-value{display:flex;align-items:center;gap:8px;padding:8px 9px;border:1px solid var(--wb-border-subtle,rgba(20,24,32,.1));border-radius:8px;background:color-mix(in srgb,var(--wb-bg-secondary,#f6f7f8) 72%,transparent);color:var(--wb-color-text-primary,#1f1f1f)}.wbs-credit-tip-value i.credit{color:var(--wbs-tip-credit)}.wbs-credit-tip-value b{font-size:12px;font-variant-numeric:tabular-nums}.wbs-credit-tip-value+.wbs-daily-manual{margin-top:11px}',
     '.wbs-daily-popover-empty,.wbs-daily-refresh-error{margin-top:8px;padding-top:8px;border-top:1px solid var(--wb-border-subtle,rgba(20,24,32,.12));color:var(--wb-icon-secondary,#667085);font-size:10.5px;line-height:1.55;overflow-wrap:anywhere}.wbs-daily-refresh-error{color:var(--wb-color-text-secondary,#5f6368)}',
     'html.cb-dark .wbs-status-popover,html[data-theme="dark"] .wbs-status-popover,body[data-vscode-theme-name*="dark" i] .wbs-status-popover{background:color-mix(in srgb,var(--wb-bg-popover,#202126) 88%,transparent);border-color:var(--wb-border-subtle,rgba(255,255,255,.14));color:var(--wb-color-text-primary,#f2f3f5);box-shadow:0 14px 38px rgba(0,0,0,.42),inset 0 1px 0 rgba(255,255,255,.08)}',
-    ':is(html.cb-dark,html[data-theme="dark"],body[data-vscode-theme-name*="dark" i],body[data-vscode-theme-name*="night" i]) .wbs-status-popover[data-wbs-profile^="codebuddy-"]{color-scheme:dark;--wb-bg-primary:#0a0a0c;--wb-bg-secondary:#131316;--wb-bg-tertiary:#1b1b20;--wb-bg-popover:#131316;--wb-bg-input:#131316;--wb-bg-hover:color-mix(in srgb,#ffffff 7%,transparent);--wb-bg-active:color-mix(in srgb,#ffffff 10%,transparent);--wb-border-subtle:#202025;--wb-border-default:color-mix(in srgb,#ffffff 13%,transparent);--wb-border-hover:color-mix(in srgb,#ffffff 22%,transparent);--wb-border-strong:#2c2c33;--wb-color-text-primary:#e6e6e9;--wb-color-text-secondary:rgba(230,230,233,.72);--wb-color-text-tertiary:rgba(230,230,233,.55);--wb-icon-secondary:rgba(230,230,233,.72);--wb-icon-tertiary:rgba(230,230,233,.55);--wb-button-primary-bg:rgba(255,255,255,.92);--wb-button-primary-fg:#0a0a0c;--wb-button-primary-bg-hover:rgba(255,255,255,.8);--wb-button-primary-bg-disabled:rgba(230,230,233,.18);--wb-button-primary-fg-disabled:rgba(230,230,233,.42)}',
+    ':is(html.cb-dark,html[data-theme="dark"],body[data-vscode-theme-name*="dark" i],body[data-vscode-theme-name*="night" i]) .wbs-status-popover[data-wbs-profile^="codebuddy-"],:is(html.cb-dark,html[data-theme="dark"],body[data-vscode-theme-name*="dark" i],body[data-vscode-theme-name*="night" i]) .wbs-credit-summary-popover[data-wbs-profile^="codebuddy-"]{color-scheme:dark;--wb-bg-primary:#0a0a0c;--wb-bg-secondary:#131316;--wb-bg-tertiary:#1b1b20;--wb-bg-popover:#131316;--wb-bg-input:#131316;--wb-bg-hover:color-mix(in srgb,#ffffff 7%,transparent);--wb-bg-active:color-mix(in srgb,#ffffff 10%,transparent);--wb-border-subtle:#202025;--wb-border-default:color-mix(in srgb,#ffffff 13%,transparent);--wb-border-hover:color-mix(in srgb,#ffffff 22%,transparent);--wb-border-strong:#2c2c33;--wb-color-text-primary:#e6e6e9;--wb-color-text-secondary:rgba(230,230,233,.72);--wb-color-text-tertiary:rgba(230,230,233,.55);--wb-icon-secondary:rgba(230,230,233,.72);--wb-icon-tertiary:rgba(230,230,233,.55);--wb-button-primary-bg:rgba(255,255,255,.92);--wb-button-primary-fg:#0a0a0c;--wb-button-primary-bg-hover:rgba(255,255,255,.8);--wb-button-primary-bg-disabled:rgba(230,230,233,.18);--wb-button-primary-fg-disabled:rgba(230,230,233,.42)}',
     '@media (prefers-reduced-motion:reduce){.wbs-daily-rings,.wbs-daily-liquid,.wbs-growth-task-action{transition:none!important}.wbs-daily-cat-mark{animation:none!important}.wbs-daily-refresh-spinner,.wbs-growth-task-action-spinner{animation-duration:1.8s}}',
     '.wbs-meta{display:flex;flex-direction:column;gap:2px}',
     '.wbs-secondary-row{flex-direction:row;align-items:center;justify-content:space-between;gap:12px;margin-bottom:8px}',
@@ -20108,6 +20175,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     /* 免打扰确认弹窗：挂载在面板容器内，仅覆盖面板区域（弹窗居中于面板，不盖住 WorkBuddy 窗口） */
     '.wbs-modal-mask.wbs-modal-mask-panel{position:absolute;inset:0;z-index:2147483645;border-radius:18px}',
     '.wbs-modal{width:300px;max-width:88vw;background:var(--wb-bg-popover,#fff);border-radius:14px;padding:16px;box-shadow:0 10px 40px rgba(0,0,0,.25);color:var(--wb-color-text-primary,#1f1f1f)}',
+    '.wbs-switch-restart-status{margin-top:8px;min-height:16px;font-size:11px;line-height:1.5;color:var(--wb-color-text-secondary,#666);overflow-wrap:anywhere}.wbs-switch-restart-status.is-error{color:var(--wb-color-danger,#d4380d)}',
     ':is(html.cb-dark,html[data-theme="dark"],body[data-vscode-theme-name*="dark" i],body[data-vscode-theme-name*="night" i]) :is(.wbs-modal,.wbs-account-note-popover,.wbs-status-popover,.wbs-credit-summary-popover){background:var(--wb-bg-popover,#131316);border-color:var(--wb-border-default,#2c2c33);color:var(--wb-color-text-primary,#e6e6e9)}',
     /* 弹窗文字主题适配：body 继承 .wbs-root 硬编码深色字，暗色下必须显式覆盖为浅色 */
     'html.cb-dark .wbs-modal,html.cb-dark .wbs-modal-title,html.cb-dark .wbs-modal-body,html[data-theme="dark"] .wbs-modal,html[data-theme="dark"] .wbs-modal-title,html[data-theme="dark"] .wbs-modal-body{color:#e6e6e9}',
@@ -20312,11 +20380,11 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '@media(max-width:420px){.wbs-account-order-modal{width:100%;max-width:calc(100% - 20px)}.wbs-account-order-modes{grid-template-columns:1fr}}',
     'html[data-wbs-theme-id="nebula"] .wbs-account-note-footer .primary{background:rgba(255,255,255,.9) !important;border-color:rgba(255,255,255,.9) !important;color:#11121a !important}.wbs-account-note-footer .primary:focus-visible{outline-color:var(--wb-color-text-primary,#1f1f1f)}html[data-wbs-theme-id="nebula"] .wbs-account-note-footer .primary:disabled{background:rgba(255,255,255,.78) !important;border-color:rgba(255,255,255,.78) !important;color:#34343c !important;opacity:1 !important}',
     '.wbs-initial-sync-modal{box-sizing:border-box;width:380px;max-width:calc(100% - 28px)}.wbs-initial-sync-copy{margin:-2px 0 12px;color:var(--wb-color-text-secondary,#666);font-size:11.5px;line-height:1.6;overflow-wrap:anywhere}.wbs-initial-sync-toggle{margin:0 0 10px}.wbs-initial-sync-error{min-height:17px;margin:0 0 2px}.wbs-initial-sync-modal .wbs-modal-actions{justify-content:flex-end}.wbs-initial-sync-modal .wbs-modal-ok{min-width:66px}',
-    '.wbs-credit-summary-popover{position:fixed;z-index:2147483647;box-sizing:border-box;width:300px;max-width:calc(100vw - 16px);padding:12px;background:var(--wb-bg-popover,var(--wb-bg-primary));color:var(--wb-color-text-primary);border:1px solid var(--wb-border-default);border-radius:12px;box-shadow:0 8px 24px rgba(0,0,0,.18);font:12px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:transparent transparent;pointer-events:auto}',
-    '.wbs-credit-summary-head{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px}.wbs-credit-summary-head strong{font-size:13px}.wbs-credit-summary-head span,.wbs-credit-summary-foot{font-size:10px;color:var(--wb-color-text-secondary)}',
-    '.wbs-credit-summary-chart{max-height:230px;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:transparent transparent}.wbs-credit-summary-row{display:grid;grid-template-columns:68px minmax(30px,1fr) 58px;align-items:center;gap:8px;min-height:28px}.wbs-credit-summary-row>span{font-size:11px;color:var(--wb-color-text-secondary)}.wbs-credit-summary-row>b{text-align:right;font-size:11px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}.wbs-credit-summary-track{display:flex;align-items:stretch;gap:2px;height:8px;border-radius:4px;background:var(--wb-bg-tertiary);overflow:visible}.wbs-credit-summary-track .wbs-credit-segment{height:8px;min-width:3px}.wbs-credit-summary-track i{display:block;height:100%;border-radius:4px;}.wbs-credit-summary-foot{border-top:1px solid var(--wb-border-subtle);padding-top:8px;margin-top:8px}',
+    '.wbs-credit-summary-popover{position:fixed;z-index:2147483647;box-sizing:border-box;width:300px;max-width:calc(100vw - 16px);padding:12px;background:var(--wb-bg-popover,var(--wb-bg-primary,#fff));color:var(--wb-color-text-primary,#1f1f1f);border:1px solid var(--wb-border-default,#e5e5e5);border-radius:12px;box-shadow:0 8px 24px rgba(0,0,0,.18);font:12px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:transparent transparent;pointer-events:auto}',
+    '.wbs-credit-summary-head{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px}.wbs-credit-summary-head strong{font-size:13px}.wbs-credit-summary-head span,.wbs-credit-summary-foot{font-size:10px;color:var(--wb-color-text-secondary,#666)}',
+    '.wbs-credit-summary-chart{max-height:230px;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:transparent transparent}.wbs-credit-summary-row{display:grid;grid-template-columns:68px minmax(30px,1fr) 58px;align-items:center;gap:8px;min-height:28px}.wbs-credit-summary-row>span{font-size:11px;color:var(--wb-color-text-secondary,#666)}.wbs-credit-summary-row>b{text-align:right;font-size:11px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}.wbs-credit-summary-track{display:flex;align-items:stretch;gap:2px;height:8px;border-radius:4px;background:var(--wb-bg-tertiary,#f0f1f3);overflow:visible}.wbs-credit-summary-track .wbs-credit-segment{height:8px;min-width:3px}.wbs-credit-summary-track i{display:block;height:100%;border-radius:4px;}.wbs-credit-summary-foot{border-top:1px solid var(--wb-border-subtle,#ececf0);padding-top:8px;margin-top:8px}',
     ':is(.wbs-credit-summary-popover,.wbs-credit-summary-chart)::-webkit-scrollbar{width:6px}:is(.wbs-credit-summary-popover,.wbs-credit-summary-chart)::-webkit-scrollbar-track,:is(.wbs-credit-summary-popover,.wbs-credit-summary-chart)::-webkit-scrollbar-thumb{background:transparent}:is(.wbs-credit-summary-popover,.wbs-credit-summary-chart)::-webkit-scrollbar-thumb{border-radius:6px}:is(.wbs-credit-summary-popover,.wbs-credit-summary-chart).is-scrolling{scrollbar-color:var(--wb-icon-secondary,#72757d) transparent}:is(.wbs-credit-summary-popover,.wbs-credit-summary-chart).is-scrolling::-webkit-scrollbar-thumb{background:var(--wb-icon-secondary,#72757d)}',
-    'html.cb-dark .wbs-credit-summary-popover,html[data-theme="dark"] .wbs-credit-summary-popover,body[data-vscode-theme-name="IDE Night"] .wbs-credit-summary-popover{background:var(--wb-bg-popover,var(--wb-bg-primary));color:var(--wb-color-text-primary);border-color:var(--wb-border-default)}',
+    'html.cb-dark .wbs-credit-summary-popover,html[data-theme="dark"] .wbs-credit-summary-popover,body[data-vscode-theme-name="IDE Night"] .wbs-credit-summary-popover{background:var(--wb-bg-popover,var(--wb-bg-primary,#131316));color:var(--wb-color-text-primary,#e6e6e9);border-color:var(--wb-border-default,#2c2c33)}',
     '@media(max-width:600px){.wbs-acct-toolbar{flex-wrap:wrap;gap:8px}.wbs-acct-summary{flex-wrap:wrap}.wbs-acct-actions{margin-left:auto}}',
     '.wbs-acct-summary{display:flex;align-items:center;gap:12px;min-width:0}.wbs-acct-summary>[data-act="model-rate-limit-summary"]{margin-left:-7px}',
     '.wbs-acct-eye{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;padding:0;border:none;border-radius:6px;background:transparent;color:var(--wb-icon-secondary,var(--wb-color-text-secondary,#666));cursor:pointer;flex-shrink:0;transition:color .15s,background-color .15s}',

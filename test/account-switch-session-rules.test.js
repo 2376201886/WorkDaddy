@@ -9,7 +9,7 @@ const resolver = require('../scripts/account-identity').createSessionAccountReso
 const sessionAccountAmbiguous = uid => { try { resolver.assertUnambiguous(uid); return false; } catch (_) { return true; } };
 const source = fs.readFileSync(path.join(__dirname, '../scripts/daemon.js'), 'utf8');
 
-function harness(rules, owner = 'source') {
+function harness(rules, owner = 'source', reloadOutcome = null) {
   const jobs = [], events = [];
   const ctx = vm.createContext({ sessionAccountAmbiguous,
     DATA_DIR: 'fixture', log() {}, isAutoCopySessionSelected: lib.isAutoCopySessionSelected,
@@ -24,7 +24,10 @@ function harness(rules, owner = 'source') {
     preserveAccountSwitchTheme: async uid => { assert.equal(uid, 'target'); events.push('preserve-theme'); },
     sqliteQuery: async () => owner ? [{ user_id: owner, cwd: '/current-workspace' }] : [],
     switchAccountForProfile: (uid) => { events.push('switch'); return { uid }; },
-    reloadWorkBuddyPage: async () => { events.push('reload'); },
+    reloadWorkBuddyPage: async (options) => {
+      events.push('reload');
+      if (reloadOutcome && options && options.accountSync) Object.assign(options.accountSync, reloadOutcome);
+    },
     mainFrameNavigationSerial: 1, setTimeout() {},
     getAutoCopyRules: () => rules,
     hasPendingAutoCopyTo: () => false,
@@ -138,3 +141,20 @@ for (const profile of ['workbuddy-cn', 'workbuddy-ai']) {
     assert.equal(nativeLookups, 0, 'CodeBuddy discovery must never run for WorkBuddy');
   });
 }
+
+test('switch route returns restartRequired and skips success state when the client cannot reload auth', async () => {
+  const h = harness(
+    { allSessions: false, sessionIds: [], workspaces: [] },
+    'source',
+    { verified: false, restartRequired: true, reason: 'main-process-auth-cache' }
+  );
+  const result = await h.run();
+  assert.equal(result.status, 200);
+  assert.equal(result.body.restartRequired, true);
+  assert.equal(result.body.accountVerified, false);
+  assert.equal(result.body.reloaded, false);
+  assert.match(result.body.hint, /重启/);
+  assert.doesNotMatch(result.body.hint, /已切换并触发窗口刷新/);
+  assert.deepEqual(h.events, ['preserve-theme', 'switch', 'reload', 'release-reload', 'release-switch']);
+  assert.equal(h.jobs.length, 0);
+});

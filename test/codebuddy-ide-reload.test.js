@@ -32,6 +32,6 @@ test('codebuddy switch refreshes IDE pages instead of the WorkBuddy reload path'
   const route = source.slice(routeStart, routeEnd);
   assert.match(route, /PROFILE\.kind === 'codebuddy'/);
   assert.match(route, /reloadCodeBuddyIdePages\(\)/);
-  assert.match(route, /await reloadWorkBuddyPage\(\{ waitForInjection: false, account: acct \}\)/);
+  assert.match(route, /await reloadWorkBuddyPage\(\{ waitForInjection: false, account: acct, accountSync: switchSync \}\)/);
   assert.doesNotMatch(route, /quitWorkBuddy|relaunchWorkBuddy/);
 });

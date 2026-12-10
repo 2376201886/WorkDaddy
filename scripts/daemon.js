@@ -565,9 +565,13 @@ const primaryAccountStore = createPrimaryAccountStore(DATA_DIR, (uid) => fs.exis
 //         全部账号空间组显示账号名；过滤 Pending 空草稿（列表与自动复制）；
 //         WORKDADDY_WB_EXE 指向不存在路径时回退自动探测（#5），启动日志披露 WBSWITCH_AUTH_FILE 覆盖（#4）；
 //         修复 CodeDaddy 主题页永远没有「面板高度/恢复默认」卡（被嵌进壁纸分支字符串）。
+// 1.3.3：修复 CodeDaddy IDE 面板积分到期浮层透明导致的 UI 重叠；主题切换改走
+//         发起页对应的 cdp-ide 连接，避免只开 IDE 窗口时误报「CDP 未连接」。
+//         WorkBuddy 5.13+ 主进程不再重读外部登录文件：切号后如实返回
+//         restartRequired，由面板提示用户重启客户端，不再静默回退刷新（#6）。
 // SemVer 2.0.0：PATCH 只放修复；兼容新增功能用 MINOR（1.3.0 起按此执行）。
-const DAEMON_VERSION = '1.3.2';
-const DAEMON_BUILD_ID = 'release-1.3.2-switch-sessions';
+const DAEMON_VERSION = '1.3.3';
+const DAEMON_BUILD_ID = 'release-1.3.3-switch-restart-5.13';
 const usageReporter = createUsageReporter({ profile: PROFILE.id, version: DAEMON_VERSION });
 configureAutomationRuntime({version: DAEMON_VERSION, profileId: PROFILE.id, platform: process.platform});
 const automationDiscovery = createAutomationDiscovery({
@@ -2763,6 +2767,42 @@ async function ideSyncScan() {
   }
 }
 
+// [CodeDaddy 主题] IDE 主窗口的面板由 cdp-ide 连接注入；主连接只绑定
+// agentManager.html，用户只开 IDE 窗口时 cdp.connected 为 false。主题切换
+// 必须跟随发起请求的页面，否则会误报「CDP 未连接」或改到另一个窗口。
+function normalizeThemePageUrl(value) {
+  const raw = String(value || '');
+  try { return decodeURI(raw).replace(/[?#].*$/, '').replace(/\/+$/, ''); }
+  catch (_) { return raw.replace(/[?#].*$/, '').replace(/\/+$/, ''); }
+}
+
+function isThemeIdePageUrl(value) {
+  return /\/workbench\.html(?:[?#]|$)/i.test(String(value || ''));
+}
+
+function liveIdePageEntries() {
+  const live = [];
+  for (const entry of idePages.values()) {
+    if (entry && !entry.closed && entry.ws && entry.ws.readyState === 1) live.push(entry);
+  }
+  return live;
+}
+
+function findThemeIdeEntry(pageUrl) {
+  if (!PROFILE || PROFILE.kind !== 'codebuddy') return null;
+  const live = liveIdePageEntries();
+  if (!live.length) return null;
+  const wanted = String(pageUrl || '');
+  if (!wanted) return live[0];
+  if (!isThemeIdePageUrl(wanted)) return null;
+  const wantedKey = normalizeThemePageUrl(wanted);
+  return live.find((entry) => normalizeThemePageUrl(entry.url) === wantedKey) || live[0];
+}
+
+function themeTransportAvailable(pageUrl) {
+  return !!findThemeIdeEntry(pageUrl) || !!cdp.connected;
+}
+
 // [CodeBuddy 会话同步] 手动同步（copy/migrate）后刷新 IDE workbench 窗口。
 // 根因：genie 扩展宿主的会话列表 indexCache（LRU，TTL 5 分钟）不会因外部写入
 // history index.json 而失效（无文件监听），v2 广播对新会话只做 rename/delete——
@@ -2994,6 +3034,16 @@ async function reloadWorkBuddyPage(options = {}) {
       reject(error);
     });
   });
+  // 切号调用方传入的验证结果出口。正常刷新/主题恢复不传，保持原返回值语义。
+  const accountSync = options.accountSync && typeof options.accountSync === 'object' ? options.accountSync : null;
+  const markAccountSync = (verified, restartRequired, reason) => {
+    if (!accountSync) return;
+    accountSync.verified = !!verified;
+    accountSync.restartRequired = !!restartRequired;
+    if (reason) accountSync.reason = reason;
+    else delete accountSync.reason;
+  };
+  if (options.account && PROFILE.kind === 'workbuddy') markAccountSync(false, false);
   let frameId = null;
   try {
     const tree = await withTimeout(cdpSend('Page.getFrameTree'), 10000, '读取 WorkBuddy 页面状态');
@@ -3003,11 +3053,33 @@ async function reloadWorkBuddyPage(options = {}) {
   }
   let navigationPlan = null;
   if (options.account && PROFILE.kind === 'workbuddy') {
+    let clientVersion = '';
+    try {
+      clientVersion = await withTimeout(readRendererClientVersion(), 1500, '读取 WorkBuddy 版本');
+    } catch (_) {}
+    // WorkBuddy 5.13+ 的 FileAuthenticationStorage 不再监听外部改写：主进程内存
+    // 里的身份不会更新，普通刷新只会再次 hydrate 旧账号。这里用版本号缩短等待，
+    // 并在确认失败后交给面板提示用户重启，而不是制造“已切换并刷新”的假象。
+    const authCacheRestart = workbuddyAuthCacheNeedsRestart(clientVersion);
+    const snapshotTimeoutMs = authCacheRestart ? 1200 : 2200;
     try {
       // WorkBuddy 5.12.x 通过目录 watcher 异步重读登录文件；写入后立即读取
       // profile 可能仍拿到旧账号。短暂轮询，等客户端完成 reconcile 再导航。
-      navigationPlan = await withTimeout(waitForRendererAccountSnapshot(options.account.uid), 10000, '读取切换后的 WorkBuddy 账号');
+      navigationPlan = await withTimeout(
+        waitForRendererAccountSnapshot(options.account.uid, snapshotTimeoutMs),
+        snapshotTimeoutMs + 800,
+        '读取切换后的 WorkBuddy 账号'
+      );
     } catch (_) {
+      if (authCacheRestart && accountSync) {
+        // 只清掉 URL 内的旧账号快照；不 reload，避免当前窗口先回到旧账号再弹提示。
+        try {
+          await withTimeout(clearRendererAccountSnapshotUrl(), 3000, '清除旧账号快照');
+        } catch (_) {}
+        markAccountSync(false, true, 'main-process-auth-cache');
+        log(`[cdp] WorkBuddy ${clientVersion} 主进程不会重读外部登录文件，切换结果将在重启客户端后生效`);
+        return true;
+      }
       log('[cdp] 账号快照导航失败，回退页面刷新');
     }
   }
@@ -3019,6 +3091,7 @@ async function reloadWorkBuddyPage(options = {}) {
         const navigation = await withTimeout(cdpSend('Page.navigate', { url: navigationPlan.url }), 10000, '导航 WorkBuddy 页面');
         if (navigation && navigation.errorText) throw new Error(navigation.errorText);
         navigated = true;
+        if (options.account && PROFILE.kind === 'workbuddy') markAccountSync(true, false);
       } catch (_) {
         log('[cdp] 账号快照导航失败，回退页面刷新');
       }
@@ -3029,20 +3102,33 @@ async function reloadWorkBuddyPage(options = {}) {
         // URL 内旧账号的身份/套餐；清除快照后由官方正常 getAccount 流程恢复。
         let cleared = false;
         try {
-          const result = await withTimeout(cdpSend('Runtime.evaluate', {
-            expression: `(function () {
-              var url = new URL(location.href);
-              url.searchParams.delete('accountSnapshot');
-              history.replaceState(history.state, '', url.href);
-              return !new URL(location.href).searchParams.has('accountSnapshot');
-            })()`,
-            returnByValue: true,
-          }), 10000, '清除旧账号快照');
-          cleared = !!(result && !result.exceptionDetails && result.result && result.result.value === true);
+          cleared = await withTimeout(clearRendererAccountSnapshotUrl(), 10000, '清除旧账号快照');
         } catch (_) {}
         if (!cleared) throw new Error('无法清除旧账号快照，请重新打开 WorkDaddy 后重试切换');
       }
       await withTimeout(cdpSend('Page.reload', { ignoreCache: false }), 10000, '刷新 WorkBuddy 页面');
+      if (options.account && PROFILE.kind === 'workbuddy') {
+        // 5.12.x 的 watcher 可能在新页面上稍后才 reconcile；刷新后再给一次短暂
+        // 验证窗口，确认新账号确实生效，避免把失败当作成功返回给面板。
+        const verifyTimeoutMs = Number.isFinite(options.verifyAccountTimeoutMs) && options.verifyAccountTimeoutMs > 0
+          ? Math.min(Number(options.verifyAccountTimeoutMs), 15000)
+          : 8000;
+        let verified = false;
+        try {
+          await withTimeout(
+            waitForRendererAccountSnapshot(options.account.uid, verifyTimeoutMs),
+            verifyTimeoutMs + 1500,
+            '验证切换后的 WorkBuddy 账号'
+          );
+          verified = true;
+        } catch (_) {}
+        if (verified) {
+          markAccountSync(true, false);
+        } else {
+          markAccountSync(false, true, 'main-process-auth-cache');
+          log('[cdp] 页面刷新后 WorkBuddy 仍未加载新账号，需要重启客户端');
+        }
+      }
     }
     if (options.waitForInjection === false) return true;
     const mounted = await pending.ready;
@@ -3092,9 +3178,10 @@ async function readRendererAccountSnapshot(expectedUid) {
   return { snapshot, url: url.href };
 }
 
-// 外部写入登录文件后，WorkBuddy 的 FileAuthenticationStorage 会在 watcher
+// 外部写入登录文件后，WorkBuddy 5.12.x 的 FileAuthenticationStorage 会在 watcher
 // 回调里异步 reconcile。刷新前短暂轮询 profile，避免在客户端仍持有旧账号时
-// 提前 reload，把旧登录态又 hydrate 回首屏。
+// 提前 reload，把旧登录态又 hydrate 回首屏。5.13+ 不再跟随外部改写，轮询会失败，
+// 由 reloadWorkBuddyPage 转为 restartRequired（见 #6）。
 async function waitForRendererAccountSnapshot(expectedUid, timeoutMs = 2200) {
   const deadline = Date.now() + timeoutMs;
   let lastError = null;
@@ -3108,6 +3195,50 @@ async function waitForRendererAccountSnapshot(expectedUid, timeoutMs = 2200) {
     await new Promise((resolve) => setTimeout(resolve, 200));
   }
   throw lastError || new Error('切换后的 WorkBuddy 账号未就绪');
+}
+
+// 清除当前 URL 里可能存在的旧账号快照。WorkBuddy 首屏会优先按该参数 hydrate，
+// 保留它会让之后的手动刷新重新显示旧账号。
+async function clearRendererAccountSnapshotUrl() {
+  const result = await cdpSend('Runtime.evaluate', {
+    expression: `(function () {
+      var url = new URL(location.href);
+      url.searchParams.delete('accountSnapshot');
+      history.replaceState(history.state, '', url.href);
+      return !new URL(location.href).searchParams.has('accountSnapshot');
+    })()`,
+    returnByValue: true,
+  });
+  return !!(result && !result.exceptionDetails && result.result && result.result.value === true);
+}
+
+// 读取正在运行的 WorkBuddy 版本。preload 暴露的 appVersion 最可靠；
+// 老版本没有该字段时退回 UA 里的 WorkBuddy/<version>。
+async function readRendererClientVersion() {
+  const result = await cdpSend('Runtime.evaluate', {
+    expression: `(function () {
+      try {
+        var desktop = globalThis.workbuddyDesktop;
+        if (desktop && typeof desktop.appVersion === 'string' && desktop.appVersion) return desktop.appVersion;
+        var match = /WorkBuddy(?:\\s*AI)?\\/(\\d+\\.\\d+\\.\\d+)/i.exec(navigator.userAgent || '');
+        return match ? match[1] : '';
+      } catch (_) { return ''; }
+    })()`,
+    returnByValue: true,
+  });
+  return result && !result.exceptionDetails && result.result && typeof result.result.value === 'string'
+    ? result.result.value
+    : '';
+}
+
+// WorkBuddy 5.13.0 起主进程认证缓存不再因外部改写 auth 文件而重载。
+// 无法从版本号判断时返回 false，继续走原有“轮询 + 刷新”兼容路径。
+function workbuddyAuthCacheNeedsRestart(version) {
+  const match = /^(\d+)\.(\d+)/.exec(String(version || ''));
+  if (!match) return false;
+  const major = Number(match[1]);
+  const minor = Number(match[2]);
+  return major > 5 || (major === 5 && minor >= 13);
 }
 
 const WORKBUDDY_TARGET = IS_WIN ? null : readWorkBuddyTarget({ dataDir: DATA_DIR, profileId: PROFILE.id });
@@ -4095,7 +4226,20 @@ function automationSwitchAccount(account, options = {}) {
       if (options.isCancelled && options.isCancelled()) throw new Error('任务已停止');
       const active = currentAccount();
       const sourceUid = String(active && active.uid || '');
-      if (active && active.uid === uid) return { ok: true, uid, switched: false };
+      if (active && active.uid === uid) {
+        // 5.13+ 可能只换了登录文件、主进程仍是旧账号；不能仅凭文件判断已就绪。
+        let liveMatches = false;
+        let liveCheckTimer = null;
+        try {
+          liveMatches = await Promise.race([
+            readRendererAccountSnapshot(uid).then(() => true),
+            new Promise((resolve) => { liveCheckTimer = setTimeout(() => resolve(false), 3000); }),
+          ]);
+        } catch (_) {}
+        if (liveCheckTimer) clearTimeout(liveCheckTimer);
+        if (!liveMatches) throw new Error('新账号尚未在 WorkBuddy 中生效，请重启客户端后重试自动化任务');
+        return { ok: true, uid, switched: false };
+      }
       automationSwitchProgress(options, options.restore ? 'restoring-account' : 'switching-account');
       releaseRendererReload = beginRendererReloadPriority();
       await preserveAccountSwitchTheme(uid);
@@ -4112,7 +4256,12 @@ function automationSwitchAccount(account, options = {}) {
         catch (error) { officialAutomationSync.error = '官方定时任务同步失败'; log(`[automation-switch] 官方定时任务同步失败: ${error.message}`); }
       }
       pendingAutomationAccountSwitch = { account: { uid: acct.uid, nickname: acct.nickname } };
-      await reloadWorkBuddyPage({ account: acct });
+      const switchSync = {};
+      await reloadWorkBuddyPage({ account: acct, accountSync: switchSync });
+      if (switchSync.restartRequired) {
+        // 旧主进程身份仍在使用；继续派发 pageReady 会让自动化在错误账号上执行。
+        throw new Error('新账号尚未在 WorkBuddy 中生效，请重启客户端后重试自动化任务');
+      }
       if (pendingAutomationAccountSwitch) {
         const switchEvent = pendingAutomationAccountSwitch;
         pendingAutomationAccountSwitch = null;
@@ -9093,7 +9242,8 @@ function startSystemThemePolling() {
   if (systemThemeTimer) return;
   systemThemeTimer = setInterval(async () => {
     if (systemThemePollInFlight) return;
-    if (!cdp.connected || readSavedThemeId() !== 'system') { stopSystemThemePolling(); return; }
+    const transportReady = typeof themeTransportAvailable === 'function' ? themeTransportAvailable() : cdp.connected;
+    if (!transportReady || readSavedThemeId() !== 'system') { stopSystemThemePolling(); return; }
     const nativeOnly = PROFILE.capabilities.nativeComposer === true;
     if (!nativeOnly && readSessionState().themeTakeoverEnabled === false) return;
     systemThemePollInFlight = true;
@@ -9118,7 +9268,9 @@ function readSavedThemeId() {
 
 /** 恢复已保存的主题（CDP 连接/页面刷新后调用）：读取 current-theme.json 重新应用，保证深浅色在重启/刷新后仍生效 */
 async function restoreSavedTheme() {
-  if (!PROFILE.capabilities.theme || !cdp.connected) return;
+  if (!PROFILE.capabilities.theme) return;
+  const transportReady = typeof themeTransportAvailable === 'function' ? themeTransportAvailable() : cdp.connected;
+  if (!transportReady) return;
   if (PROFILE.capabilities.nativeComposer) {
     // 原生手动选择由官方保存；system 需 daemon 在重连后继续跟随。
     if (readSavedThemeId() === 'system') await applyThemeByCdp('system', { automatic: true, nativeOnly: true });
@@ -9429,7 +9581,13 @@ async function applyThemeByCdp(id, options = {}) {
     stopSystemThemePolling();
   }
   const applyGeneration = themeApplyGeneration;
-  if (!cdp.connected) throw new Error('CDP 未连接');
+  // CodeDaddy 的 IDE 面板走 cdp-ide；pageUrl 用于选中用户正在看的窗口。
+  // 自动恢复（无 pageUrl）仍优先主连接，主连接不可用时再落到 IDE 窗口。
+  let themeIdeEntry = null;
+  if (typeof findThemeIdeEntry === 'function') {
+    themeIdeEntry = options.pageUrl ? findThemeIdeEntry(options.pageUrl) : (!cdp.connected ? findThemeIdeEntry('') : null);
+  }
+  if (!cdp.connected && !themeIdeEntry) throw new Error('CDP 未连接');
   const systemMode = id === 'system';
   if (systemMode) {
     id = await resolveSystemTheme();
@@ -9891,7 +10049,12 @@ async function applyThemeByCdp(id, options = {}) {
   // 就绪，避免把正常的渲染竞态显示成“应用主题失败”。
   for (let attempt = 0; attempt < 4; attempt++) {
     try {
-      if (!cdp.connected) {
+      if (themeIdeEntry) {
+        if (themeIdeEntry.closed || !themeIdeEntry.ws || themeIdeEntry.ws.readyState !== 1) {
+          themeIdeEntry = typeof findThemeIdeEntry === 'function' ? findThemeIdeEntry(options.pageUrl || '') : null;
+        }
+        if (!themeIdeEntry) throw new Error('CDP 未连接');
+      } else if (!cdp.connected) {
         await connectCdp();
       } else if (attempt) {
         await cdpActivatePage();
@@ -9900,7 +10063,9 @@ async function applyThemeByCdp(id, options = {}) {
       if (applyGeneration !== themeApplyGeneration) return { applied: false, cancelled: true };
       if (options.release && (readSessionState().themeTakeoverEnabled !== false || applyGeneration !== themeApplyGeneration)) return { applied: false, takeover: readSessionState().themeTakeoverEnabled !== false };
       if (options.automatic && ((!nativeOnly && readSessionState().themeTakeoverEnabled === false) || applyGeneration !== themeApplyGeneration)) return { applied: false, takeover: false };
-      r = await cdpSend('Runtime.evaluate', { expression: expr, returnByValue: true });
+      r = themeIdeEntry
+        ? await ideSend(themeIdeEntry, 'Runtime.evaluate', { expression: expr, returnByValue: true })
+        : await cdpSend('Runtime.evaluate', { expression: expr, returnByValue: true });
       if (applyGeneration !== themeApplyGeneration) return { applied: false, cancelled: true };
       if (r && r.exceptionDetails) {
         const detail = r.exceptionDetails.exception && r.exceptionDetails.exception.description;
@@ -9913,7 +10078,8 @@ async function applyThemeByCdp(id, options = {}) {
         : new Error('Runtime.evaluate 未返回主题结果');
     } catch (error) {
       lastError = error;
-      if (!cdp.ws || cdp.ws.readyState !== 1 || /closed|socket|connection|CDP/i.test(String(error && error.message || error))) {
+      // IDE 连接失败不能把主 CDP 连接标记为断开。
+      if (!themeIdeEntry && (!cdp.ws || cdp.ws.readyState !== 1 || /closed|socket|connection|CDP/i.test(String(error && error.message || error)))) {
         cdp.connected = false;
       }
     }
@@ -13236,8 +13402,9 @@ function handleApi(req, res) {
       const id = (body.id || 'default') + '';
       if (id !== 'default' && id !== 'system' && !getTheme(id)) return json(res, 404, { ok: false, error: '主题不存在: ' + id });
       const nativeOnly = body.nativeOnly === true && PROFILE.capabilities.nativeComposer && (id === 'default' || id === 'dark' || id === 'system');
-      const applyOptions = nativeOnly ? { nativeOnly: true } : null;
-      const applying = applyOptions ? applyThemeByCdp(id, applyOptions) : applyThemeByCdp(id);
+      const pageUrl = typeof body.pageUrl === 'string' ? body.pageUrl : '';
+      const applyOptions = nativeOnly ? { nativeOnly: true, pageUrl } : { pageUrl };
+      const applying = applyThemeByCdp(id, applyOptions);
       const requestGeneration = themeApplyGeneration;
       return applying
         .then((info) => {
@@ -13739,6 +13906,7 @@ function handleApi(req, res) {
           }
         }
         let reloaded = false;
+        const switchSync = { verified: false, restartRequired: false };
         if (body.reload) {
           try {
             pendingAutomationAccountSwitch = { account: { uid: acct.uid, nickname: acct.nickname } };
@@ -13757,21 +13925,30 @@ function handleApi(req, res) {
                 log('[switch] 未发现已连接的 CodeBuddy IDE 页面，跳过窗口刷新');
               }
             } else {
-              await reloadWorkBuddyPage({ waitForInjection: false, account: acct });
-              reloaded = true;
-              log('[switch] 已通过 CDP 刷新 WorkBuddy 窗口');
+              await reloadWorkBuddyPage({ waitForInjection: false, account: acct, accountSync: switchSync });
+              reloaded = switchSync.restartRequired !== true;
+              log(switchSync.restartRequired
+                ? '[switch] 已写入新登录文件，需重启 WorkBuddy 后生效'
+                : '[switch] 已通过 CDP 刷新 WorkBuddy 窗口');
             }
-            // 某些 renderer 不发送 Page.loadEventFired；给正常 load 事件
-            // 留出时间后再兜底派发，避免在空白页面上启动自动化任务。
-            const fallbackNavigationSerial = mainFrameNavigationSerial;
-            setTimeout(() => {
-              if (!pendingAutomationAccountSwitch) return;
-              const switchEvent = pendingAutomationAccountSwitch;
+            if (switchSync.restartRequired) {
+              // 当前窗口仍由旧主进程身份支撑，不能把它当作已就绪页面派发自动化事件。
               pendingAutomationAccountSwitch = null;
-              dispatchAutomationEvent('pageReady', { navigationSerial: fallbackNavigationSerial, source: 'account-switch-fallback', account: switchEvent.account });
-              }, 1500);
+            } else {
+              // 某些 renderer 不发送 Page.loadEventFired；给正常 load 事件
+              // 留出时间后再兜底派发，避免在空白页面上启动自动化任务。
+              const fallbackNavigationSerial = mainFrameNavigationSerial;
+              setTimeout(() => {
+                if (!pendingAutomationAccountSwitch) return;
+                const switchEvent = pendingAutomationAccountSwitch;
+                pendingAutomationAccountSwitch = null;
+                dispatchAutomationEvent('pageReady', { navigationSerial: fallbackNavigationSerial, source: 'account-switch-fallback', account: switchEvent.account });
+                }, 1500);
+            }
           } catch (e) {
             pendingAutomationAccountSwitch = null;
+            switchSync.restartRequired = safeClientRunning() === true;
+            switchSync.reason = 'reload-failed';
             log(`[switch] CDP 刷新失败: ${e.message}`);
           }
         }
@@ -13789,15 +13966,20 @@ function handleApi(req, res) {
             openSessionId: autoCopyOpenSessionId,
           })
           : null;
+        const restartRequired = switchSync.restartRequired === true;
         return json(res, 200, {
           ok: true,
           uid: acct.uid,
           nickname: acct.nickname,
           reloaded,
+          accountVerified: switchSync.verified === true,
+          restartRequired,
           autoCopy: autoCopyJob ? { jobId: autoCopyJob.id, total: autoCopyJob.total, openSessionId: autoCopyJob.openSessionId || '' } : { total: 0 },
           automationSync,
           officialAutomationSync,
-          hint: reloaded ? '已切换并触发窗口刷新' : hint,
+          hint: restartRequired
+            ? '登录文件已切换，需要重启 WorkBuddy 后生效'
+            : (reloaded ? '已切换并触发窗口刷新' : hint),
         });
       } catch (e) {
         return json(res, 500, { ok: false, error: e.message });

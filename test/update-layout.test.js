@@ -40,7 +40,7 @@ test('theme apply retries CDP evaluation and persists the selection only after s
   assert.match(daemon, /await cdpActivatePage\(\)/);
   assert.match(daemon, /await connectCdp\(\)/);
   assert.match(daemon, /r\.exceptionDetails/);
-  assert.match(route, /applyThemeByCdp\(id\)/);
+  assert.match(route, /applyThemeByCdp\(id, applyOptions\)/);
   assert.ok(route.indexOf("fs.writeFileSync(path.join(DATA_DIR, 'current-theme.json')") > route.indexOf('.then((info)'), 'failed theme must not be persisted');
 });
 
@@ -161,7 +161,7 @@ test('account switching refreshes WorkBuddy after replacing auth without restart
   const route = script.slice(routeStart, routeStart + 5200);
   const copy = route.indexOf('await switchAccountForProfile(uid)');
   assert.notEqual(copy, -1);
-  assert.match(route, /await reloadWorkBuddyPage\(\{ waitForInjection: false, account: acct \}\)/);
+  assert.match(route, /await reloadWorkBuddyPage\(\{ waitForInjection: false, account: acct, accountSync: switchSync \}\)/);
   assert.doesNotMatch(route, /await quitWorkBuddy\(\)/);
   assert.doesNotMatch(route, /await relaunchWorkBuddy\(\)/);
   assert.match(lib, /function retireLogoutMarker/);

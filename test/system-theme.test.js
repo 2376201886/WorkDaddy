@@ -257,3 +257,83 @@ test('CodeBuddy restores system mode after reconnect while leaving native manual
   for (saved of ['default', 'dark', 'nebula']) await context.restoreSavedTheme();
   assert.equal(applied.length, 1);
 });
+
+const ideThemeHelpers = source.slice(
+  source.indexOf('function normalizeThemePageUrl'),
+  source.indexOf('// [CodeBuddy 会话同步]', source.indexOf('function normalizeThemePageUrl'))
+);
+
+function codebuddyThemeContext(overrides = {}) {
+  const context = {
+    PROFILE: { kind: 'codebuddy', capabilities: { theme: true, nativeComposer: true, themeTakeover: false } },
+    cdp: { connected: false, ws: null },
+    idePages: new Map(),
+    lastVideoKey: '', readSessionState: () => ({ themeTakeoverEnabled: false }), themeApplyGeneration: 0,
+    currentAccount: () => null, getTheme: () => ({ dark: true, colors: {} }),
+    LOCAL_THEME_OVERRIDES: [], themeExtrasCss: () => '', themeVarsCss: () => '',
+    wallpaperRotation: { status: () => ({ mode: 'manual' }) },
+    setTimeout: resolve => resolve(), log() {},
+    resolveSystemTheme: async () => 'dark', startSystemThemePolling() {}, stopSystemThemePolling() {},
+    lastResolvedSystemTheme: null, readSavedThemeId: () => 'dark',
+    cdpSend: async () => { throw new Error('main CDP must not be used'); },
+    ...overrides,
+  };
+  vm.runInNewContext(ideThemeHelpers + applySource, context);
+  return context;
+}
+
+const IDE_PAGE_URL = 'vscode-file://vscode-app/Applications/CodeBuddy%20CN.app/Contents/Resources/app/out/vs/code/electron-browser/workbench/workbench.html';
+
+test('CodeDaddy IDE panel applies themes over its cdp-ide connection when the main CDP is offline', async () => {
+  const calls = [];
+  const entry = { url: IDE_PAGE_URL, ws: { readyState: 1 }, closed: false };
+  const context = codebuddyThemeContext({
+    idePages: new Map([['ide', entry]]),
+    ideSend: async (target, method, params) => {
+      calls.push({ target, method, params });
+      return { result: { value: { applied: true, dark: true } } };
+    },
+  });
+  const info = await context.applyThemeByCdp('dark', { nativeOnly: true, pageUrl: IDE_PAGE_URL });
+  assert.equal(info.applied, true);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].target, entry);
+  assert.equal(calls[0].method, 'Runtime.evaluate');
+  assert.match(calls[0].params.expression, /wbsSyncNativeTheme/);
+});
+
+test('CodeDaddy agentManager theme requests stay on the main CDP connection', async () => {
+  let ideCalls = 0, mainCalls = 0;
+  const entry = { url: IDE_PAGE_URL, ws: { readyState: 1 }, closed: false };
+  const context = codebuddyThemeContext({
+    cdp: { connected: true, ws: { readyState: 1 } },
+    idePages: new Map([['ide', entry]]),
+    ideSend: async () => { ideCalls++; return { result: { value: { applied: true } } }; },
+    cdpSend: async () => { mainCalls++; return { result: { value: { applied: true } } }; },
+  });
+  await context.applyThemeByCdp('dark', { pageUrl: 'vscode-file://vscode-app/Applications/CodeBuddy%20CN.app/Contents/Resources/app/out/vs/code/electron-browser/agentManager.html' });
+  assert.equal(ideCalls, 0);
+  assert.equal(mainCalls, 1);
+});
+
+test('automatic CodeDaddy theme restore falls back to the IDE connection without a pageUrl', async () => {
+  let ideCalls = 0;
+  const entry = { url: IDE_PAGE_URL, ws: { readyState: 1 }, closed: false };
+  const context = codebuddyThemeContext({
+    idePages: new Map([['ide', entry]]),
+    ideSend: async () => { ideCalls++; return { result: { value: { applied: true } } }; },
+  });
+  assert.equal(context.themeTransportAvailable(), true);
+  await context.applyThemeByCdp('dark', {});
+  assert.equal(ideCalls, 1);
+});
+
+test('IDE theme routing is restricted to CodeBuddy profiles and live workbench entries', () => {
+  const entry = { url: IDE_PAGE_URL, ws: { readyState: 1 }, closed: false };
+  const context = codebuddyThemeContext({
+    PROFILE: { kind: 'workbuddy', capabilities: { theme: true } },
+    idePages: new Map([['ide', entry]]),
+  });
+  assert.equal(context.findThemeIdeEntry(IDE_PAGE_URL), null);
+  assert.equal(context.themeTransportAvailable(), false);
+});

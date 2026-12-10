@@ -12,7 +12,7 @@ function harness(options = {}) {
   if (!options.noSnapshot) url.searchParams.set('accountSnapshot', encodeURIComponent(JSON.stringify(oldSnapshot)));
   const location = { href: url.href };
   const calls = [], logs = [];
-  let armed = false, settled = false, profileReads = 0, initialAccount;
+  let armed = false, settled = false, profileReads = 0, initialAccount, reloaded = false;
   let live = { uid: 'target', nickname: '新账号 % &', type: 'personal', editionType: 'experience', isPro: false, accessToken: 'synthetic-secret' };
   if (Object.hasOwn(options, 'profile')) live = options.profile;
   const renderer = { URL, location, history: { state: null, replaceState: (_state, _title, url) => {
@@ -20,11 +20,13 @@ function harness(options = {}) {
   } }, wb: options.missingApi ? undefined : { account: { profile: async () => {
     profileReads++;
     if (options.profileThrows) throw new Error('synthetic-secret');
+    if (options.profileAfterReload && reloaded) return options.profileAfterReload;
     if (Array.isArray(options.profileSequence)) {
       return options.profileSequence[Math.min(profileReads - 1, options.profileSequence.length - 1)];
     }
     return live;
   } } } };
+  if (options.clientVersion) renderer.workbuddyDesktop = { appVersion: options.clientVersion };
   const boot = () => {
     // WorkBuddy index.html decodes once after URLSearchParams (Electron double encoding).
     const raw = new URL(location.href).searchParams.get('accountSnapshot');
@@ -48,19 +50,19 @@ function harness(options = {}) {
       if (method === 'Page.navigate') {
         if (options.navigateThrows) throw new Error('synthetic-secret');
         if (options.navigateError) return { errorText: 'synthetic-secret' };
-        location.href = params.url; boot(); return { frameId: 'main', loaderId: 'next' };
+        location.href = params.url; reloaded = true; boot(); return { frameId: 'main', loaderId: 'next' };
       }
       if (method === 'Page.reload') {
         if (options.reloadThrows) throw new Error('reload failed');
-        boot(); return {};
+        reloaded = true; boot(); return {};
       }
       throw new Error('unexpected CDP method: ' + method);
     },
   };
   const start = source.indexOf('async function reloadWorkBuddyPage(');
   vm.runInNewContext(source.slice(start, source.indexOf('\nconst WORKBUDDY_TARGET', start)), ctx);
-  return { calls, logs, location, initial: () => initialAccount, settled: () => settled, reads: () => profileReads,
-    run: (opts = {}) => ctx.reloadWorkBuddyPage({ account: opts.account === undefined ? { uid: 'target' } : opts.account, ...opts }) };
+  return { calls, logs, location, initial: () => initialAccount, settled: () => settled, reads: () => profileReads, reloaded: () => reloaded,
+    run: (opts = {}) => ctx.reloadWorkBuddyPage({ account: opts.account === undefined ? { uid: 'target' } : opts.account, verifyAccountTimeoutMs: 60, ...opts }) };
 }
 
 test('switch rebuilds the first-screen account from the matching live profile', async () => {
@@ -101,7 +103,8 @@ for (const options of [
 ]) test('snapshot failure falls back to reload without leaking profile or CDP details: ' + JSON.stringify(options), async () => {
   const h = harness(options);
   assert.equal(await h.run(), true);
-  assert.equal(h.calls.at(-1).method, 'Page.reload');
+  const pageCalls = h.calls.map(c => c.method).filter(m => m.startsWith('Page.') && m !== 'Page.getFrameTree');
+  assert.equal(pageCalls.at(-1), 'Page.reload');
   assert.equal(h.initial(), null, 'fallback must not hydrate the previous account or its entitlement');
   const next = new URL(h.location.href);
   assert.equal(next.searchParams.get('extra'), 'a&b');
@@ -147,4 +150,52 @@ test('failed fallback releases the pending injection', async () => {
   const h = harness({ navigateError: true, reloadThrows: true });
   await assert.rejects(h.run(), /reload failed/);
   assert.equal(h.settled(), true);
+});
+
+test('WorkBuddy 5.13+ reports restartRequired without reloading the old identity', async () => {
+  const h = harness({ clientVersion: '5.13.0', profile: { uid: 'old', nickname: '旧账号', type: 'personal' } });
+  const sync = {};
+  assert.equal(await h.run({ accountSync: sync }), true);
+  assert.equal(sync.verified, false);
+  assert.equal(sync.restartRequired, true);
+  assert.equal(sync.reason, 'main-process-auth-cache');
+  assert.equal(h.calls.some(c => c.method === 'Page.reload'), false);
+  assert.equal(h.calls.some(c => c.method === 'Page.navigate'), false);
+  assert.equal(new URL(h.location.href).searchParams.has('accountSnapshot'), false, 'stale snapshot must be removed');
+  assert.match(h.logs.join('\n'), /重启客户端/);
+});
+
+test('5.12 fallback verifies a reloaded account and does not ask for a restart', async () => {
+  const h = harness({
+    profile: { uid: 'old', nickname: '旧账号', type: 'personal' },
+    profileAfterReload: { uid: 'target', nickname: '新账号', type: 'personal' },
+  });
+  const sync = {};
+  assert.equal(await h.run({ accountSync: sync }), true);
+  assert.equal(h.calls.some(c => c.method === 'Page.reload'), true);
+  assert.equal(sync.verified, true);
+  assert.equal(sync.restartRequired, false);
+});
+
+test('5.12 fallback reports restartRequired when the reload keeps the old account', async () => {
+  const h = harness({ profile: { uid: 'old', nickname: '旧账号', type: 'personal' } });
+  const sync = {};
+  assert.equal(await h.run({ accountSync: sync }), true);
+  assert.equal(h.calls.some(c => c.method === 'Page.reload'), true);
+  assert.equal(sync.verified, false);
+  assert.equal(sync.restartRequired, true);
+  assert.equal(sync.reason, 'main-process-auth-cache');
+  assert.match(h.logs.join('\n'), /需要重启客户端/);
+});
+
+test('auth-cache restart detection covers 5.13+ and leaves older clients alone', () => {
+  const start = source.indexOf('function workbuddyAuthCacheNeedsRestart(');
+  const end = source.indexOf('\nconst WORKBUDDY_TARGET', start);
+  assert.ok(start >= 0 && end > start, 'workbuddyAuthCacheNeedsRestart missing');
+  const ctx = vm.createContext({});
+  vm.runInNewContext(source.slice(start, end) + `
+    result = ['5.13.0', '5.13.99', '5.14.0', '6.0.0', '5.12.3', '5.12.99', '', 'unknown']
+      .map(workbuddyAuthCacheNeedsRestart);
+  `, ctx);
+  assert.deepEqual(Array.from(ctx.result), [true, true, true, true, false, false, false, false]);
 });

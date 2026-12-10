@@ -373,10 +373,28 @@ test('CodeBuddy theme choices use native system/light/dark mode without takeover
   assert.equal(context.currentThemeId, 'system');
 });
 
+test('CodeDaddy theme requests carry the originating workbench page URL', async () => {
+  const requests = [];
+  const pageUrl = 'vscode-file://vscode-app/Applications/CodeBuddy%20CN.app/Contents/Resources/app/out/vs/code/electron-browser/workbench/workbench.html';
+  const context = {
+    CAPS: { nativeComposer: true, themeTakeover: false },
+    sessState: { themeTakeover: false }, themePane: null, root: {},
+    location: { href: pageUrl },
+    syncWallpaperCardVisibility() {}, toast() {},
+    api: (route, options) => new Promise((resolve, reject) => requests.push({ route, options, resolve, reject })),
+  };
+  vm.runInNewContext(section('    var ALLOWED_THEMES =', '    // 页面主题由 daemon'), context);
+  const pending = context.selectTheme('dark');
+  assert.equal(requests.length, 1);
+  assert.equal(JSON.parse(requests[0].options.body).pageUrl, pageUrl);
+  requests[0].resolve({ ok: true });
+  await pending;
+});
+
 test('daemon accepts nativeOnly only for CodeBuddy official modes', () => {
   assert.match(daemon, /const nativeOnly = body\.nativeOnly === true && PROFILE\.capabilities\.nativeComposer/);
-  assert.match(daemon, /const applyOptions = nativeOnly \? \{ nativeOnly: true \} : null/);
-  assert.match(daemon, /applyOptions \? applyThemeByCdp\(id, applyOptions\) : applyThemeByCdp\(id\)/);
+  assert.match(daemon, /const applyOptions = nativeOnly \? \{ nativeOnly: true, pageUrl \} : \{ pageUrl \}/);
+  assert.match(daemon, /applyThemeByCdp\(id, applyOptions\)/);
   assert.match(daemon, /if \(nativeOnly && id !== 'default' && id !== 'dark' && id !== 'system'\)/);
 });
 
