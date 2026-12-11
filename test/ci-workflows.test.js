@@ -6,7 +6,7 @@ const test = require('node:test');
 const root = path.resolve(__dirname, '..');
 const workflow = (name) => fs.readFileSync(path.join(root, '.github', 'workflows', name), 'utf8');
 
-test('build workflow compiles macOS, Windows and Linux on main/dev pushes', () => {
+test('build workflow compiles macOS, Windows and Linux only for tags and manual runs', () => {
   const build = workflow('build.yml');
   assert.match(build, /^\s+- main$/m);
   assert.match(build, /^\s+- dev$/m);
@@ -17,7 +17,9 @@ test('build workflow compiles macOS, Windows and Linux on main/dev pushes', () =
   assert.match(build, /scripts\/build-linux-deb\.sh/);
   assert.match(build, /build-win-installer\.ps1/);
   assert.match(build, /ci-mac-shell\.sh/);
-  assert.match(build, /- released/);
+  // 日常推送与 PR 只验证源码，避免每次推送都跑三平台打包。
+  assert.match(build, /if: github\.ref_type == 'tag' \|\| github\.event_name == 'workflow_dispatch'/);
+  assert.doesNotMatch(build, /^\s+release:/m);
 });
 
 test('workflows avoid deprecated Node 20 action majors', () => {
@@ -43,12 +45,14 @@ test('lint workflow runs the repository static checks', () => {
   assert.match(lint, /tags:/);
 });
 
-test('release event publishes the three-platform artifacts with checksums', () => {
+test('tag push publishes the three-platform artifacts with checksums in the same run', () => {
   const build = workflow('build.yml');
-  assert.match(build, /^  release:/m);
-  assert.match(build, /if: github\.event_name == 'release'/);
+  assert.match(build, /if: github\.ref_type == 'tag'\n/);
+  assert.match(build, /gh release create "\$TAG" .*--draft --verify-tag/);
   assert.match(build, /gh release upload/);
   assert.match(build, /sha256sum/);
+  // 一次发布只允许一轮三平台构建：不能再监听 release 事件重复打包。
+  assert.doesNotMatch(build, /types:\s*\n\s+- released/);
   assert.equal(fs.existsSync(path.join(root, '.github', 'workflows', 'release.yml')), false);
 });
 
