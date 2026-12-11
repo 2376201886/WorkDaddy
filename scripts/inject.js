@@ -7713,8 +7713,10 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         if (pendingFrame) return;
         pendingFrame = raf(paintPendingHeight);
       }
-      function finish() {
+      function finish(event) {
         if (!drag) return;
+        if (event && event.pointerId != null && drag.pointerId != null && event.pointerId !== drag.pointerId) return;
+        var pointerId = drag.pointerId;
         drag = null;
         if (pendingFrame && typeof window.cancelAnimationFrame === 'function') {
           window.cancelAnimationFrame(pendingFrame);
@@ -7722,22 +7724,36 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         pendingFrame = 0;
         pendingHeight = null;
         resizeHandle.classList.remove('is-dragging');
+        panel.classList.remove('is-resizing');
+        if (pointerId != null) {
+          try { if (resizeHandle.hasPointerCapture(pointerId)) resizeHandle.releasePointerCapture(pointerId); } catch (_) {}
+        }
         applyPanelHeight(panel.getBoundingClientRect().height, true);
       }
       listen(resizeHandle, 'pointerdown', function (event) {
         if (event.button != null && event.button !== 0) return;
         event.preventDefault();
         event.stopPropagation();
-        drag = { startY: event.clientY, startHeight: panel.getBoundingClientRect().height };
+        drag = { pointerId: event.pointerId, startY: event.clientY, startHeight: panel.getBoundingClientRect().height };
         resizeHandle.classList.add('is-dragging');
+        // 拖拽期图层提升：CodeDaddy 宿主页面更重，逐帧改高度会连带重排重绘（1.4.1 只留了 CSS）。
+        panel.classList.add('is-resizing');
+        // 指针捕获：鼠标移出客户端窗口后仍能收到 pointermove/pointerup，
+        // 否则在窗口外松手会被漏掉，回到窗口后窗口继续跟随鼠标（未按下也跟随）。
+        try { resizeHandle.setPointerCapture(event.pointerId); } catch (_) {}
       });
       listen(window, 'pointermove', function (event) {
         if (!drag) return;
+        // 拿不到 pointerup 时的自愈：按键已经抬起就立即收尾。
+        if (event.buttons === 0) { finish(event); return; }
         event.preventDefault();
         scheduleHeight(drag.startHeight + (drag.startY - event.clientY));
       });
+      // 兜底：捕获丢失、窗口失焦、指针取消都必须收尾，避免拖拽状态残留。
+      listen(resizeHandle, 'lostpointercapture', function () { finish(); });
       listen(window, 'pointerup', finish);
       listen(window, 'pointercancel', finish);
+      listen(window, 'blur', function () { finish(); });
       listen(resizeHandle, 'keydown', function (event) {
         if (event.key === 'Home') {
           event.preventDefault(); event.stopPropagation(); resetPanelHeight(); return;
@@ -13478,6 +13494,8 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       });
       listen(handle, 'pointermove', function (e) {
         if (!fabDrag || e.pointerId !== fabDrag.pointerId) return;
+        // 在窗口外松手可能收不到 pointerup：按键已抬起就直接收尾，避免松手后继续跟随。
+        if (e.buttons === 0) { finishFabDrag(e); return; }
         if (e.stopPropagation) e.stopPropagation();
         var deltaX = e.clientX - fabDrag.startX;
         var deltaY = e.clientY - fabDrag.startY;
