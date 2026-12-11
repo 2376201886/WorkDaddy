@@ -438,8 +438,13 @@ test('CodeBuddy send lookup selects official submit handler and excludes plugin 
 test('Windows key lookup scans per-user, x86 and running-process installs', () => {
   const source = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'lib.js'), 'utf8');
   assert.match(source, /function wdCompatRunningExe\(\)/);
-  assert.match(source, /Get-Process -Name WorkBuddy,WorkBuddyAI/);
+  // 5.12+ 主进程名是 WorkBuddy-app，只枚举 WorkBuddy/WorkBuddyAI 会漏掉自定义安装目录（issue #6）。
+  assert.match(source, /Get-Process -Name 'WorkBuddy\*','WorkBuddyAI\*'/);
+  assert.match(source, /-app\\\\\.exe\$/);
   assert.match(source, /'WorkBuddy-app\.exe', 'WorkBuddyAI-app\.exe'/);
+  // 配置路径旁的 versions\*\*-app.exe 必须先于顶层启动器被选中。
+  assert.match(source, /const cfgDir = pathApi\.dirname\(configured\);/);
+  assert.match(source, /for \(const base of \[cfgDir, pathApi\.dirname\(cfgDir\)\]\)/);
   assert.match(source, /pathApi\.join\(localAppData, 'Programs'\), localAppData, programFiles, programFilesX86/);
   const candidates = lib.wdCompatWindowsExeCandidates({
     localAppData: 'C:\\Users\\tester\\AppData\\Local',

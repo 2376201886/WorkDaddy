@@ -564,9 +564,14 @@ const primaryAccountStore = createPrimaryAccountStore(DATA_DIR, (uid) => fs.exis
 // 1.4.1：移除自动化收藏功能及其 workdaddy.dev 点赞接口（不再向原作者服务器发送
 //         本机标识）；面板拉伸治本——毛玻璃保留，改为面板自身布局/绘制隔离
 //         （contain）加拖拽期图层提升（will-change），CodeBuddy 重页面不再跟随重排。
+// 1.4.2：修复 1.4.1 面板注入回归——补回被误删的 LOGOUT_SVG / CREDIT_ICON 定义，
+//         主面板作用域补上翻译函数 t()（切号重启提示与「已同步定时任务」不再抛
+//         ReferenceError），账号卡片布局键改为重建成功后才写入，避免一次构建异常
+//         导致列表永久空白；Windows 自定义安装目录取钥优先使用 versions 下的
+//         *-app.exe（#6），不再退化到不转发参数的顶层启动器。
 // SemVer 2.0.0：PATCH 只放修复；兼容新增功能用 MINOR（1.3.0 起按此执行）。
-const DAEMON_VERSION = '1.4.1';
-const DAEMON_BUILD_ID = 'release-1.4.1-no-telemetry';
+const DAEMON_VERSION = '1.4.2';
+const DAEMON_BUILD_ID = 'release-1.4.2-panel-fixes';
 configureAutomationRuntime({version: DAEMON_VERSION, profileId: PROFILE.id, platform: process.platform});
 const automationDiscovery = createAutomationDiscovery({
   // Public source metadata is shared; compatibility and installed tasks stay profile-specific.

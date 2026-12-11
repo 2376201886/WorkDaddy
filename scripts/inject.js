@@ -2962,7 +2962,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '登录文件已切换，需要重启 WorkBuddy 后生效': 'Login file switched; restart WorkBuddy to apply the new account',
     '新账号尚未在 WorkBuddy 中生效，请重启客户端后重试自动化任务': 'The new account has not taken effect in WorkBuddy yet; restart the client and retry the automation task',
     '需要重启 WorkBuddy': 'Restart WorkBuddy required',
-    '切换结果已保存，但当前 WorkBuddy 版本不会在刷新页面后重新加载登录态。重启客户端后，左下角账号才会更新。': 'The switch was saved, but this WorkBuddy version does not reload the signed-in account after a page refresh. Restart the client to update the account shown in the bottom-left corner.',
+    '切换结果已保存，但当前 WorkBuddy 版本不会在刷新页面后重新加载登录态。重启客户端后，左下角账号才会更新；若重启后仍是旧账号，请在客户端内重新登录一次目标账号。': 'The switch was saved, but this WorkBuddy version does not reload the signed-in account after a page refresh. Restart the client to update the account shown in the bottom-left corner. If the old account is still shown after the restart, sign in to the target account again inside the client.',
     '稍后': 'Later',
     '立即重启': 'Restart now',
     '重启请求已发送，请等待客户端重新打开': 'Restart requested. Waiting for the client to reopen.',
@@ -3227,6 +3227,18 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4h6M4 4v6M20 4h-6M20 4v6M4 20h6M4 20v-6M20 20h-6M20 20v-6"/><circle cx="12" cy="12" r="2.5"/></svg>';
   var AUTO_DISCOVER_SVG =
     '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>';
+  // 退出登录：右箭头离开门口（账号 pane 底部「登录新账号」）
+  var LOGOUT_SVG =
+    '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
+    '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/>' +
+    '<polyline points="16 17 21 12 16 7"/>' +
+    '<line x1="21" y1="12" x2="9" y2="12"/></svg>';
+  // 积分余额图标：AI 四芒星线条矢量（无背景色，currentColor 跟随文字色）
+  var CREDIT_ICON =
+    '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">' +
+    '<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/>' +
+    '<path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/>' +
+    '</svg>';
   // 导出账号：上箭头入托盘
   var EXPORT_ICON =
     '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
@@ -3663,6 +3675,10 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
   function build() {
     var lifecycle = createBuildLifecycle();
     var registerDisposer = lifecycle.registerDisposer;
+    // 主面板翻译入口：i18n-coverage.test.js 要求全部 UI 文案可翻译。
+    // 1.4.x 的「重启提示 / 切号后同步定时任务」文案直接调用 t() 却没有在本作用域定义，
+    // 走到这两条路径就抛 ReferenceError（切号成功却弹「切换失败: t is not defined」）。
+    function t(value) { return wbsTranslateString(value, WBS_LANGUAGE); }
     var nativePanelMount = null;
     function mountPersistentOverlay(node) {
       node.setAttribute('data-wbs-panel-overlay', '');
@@ -18264,7 +18280,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       mask.innerHTML =
         '<div class="wbs-modal" role="dialog" aria-modal="true" aria-labelledby="wbs-switch-restart-title">' +
         '<div class="wbs-modal-title" id="wbs-switch-restart-title">' + esc(t('需要重启 WorkBuddy')) + '</div>' +
-        '<div class="wbs-modal-body">' + esc(t('切换结果已保存，但当前 WorkBuddy 版本不会在刷新页面后重新加载登录态。重启客户端后，左下角账号才会更新。')) + '</div>' +
+        '<div class="wbs-modal-body">' + esc(t('切换结果已保存，但当前 WorkBuddy 版本不会在刷新页面后重新加载登录态。重启客户端后，左下角账号才会更新；若重启后仍是旧账号，请在客户端内重新登录一次目标账号。')) + '</div>' +
         '<div class="wbs-switch-restart-status" id="wbs-switch-restart-status" role="status" aria-live="polite"></div>' +
         '<div class="wbs-modal-actions"><button class="wbs-modal-btn" type="button" id="wbs-switch-restart-later">' + esc(t('稍后')) + '</button>' +
         '<button class="wbs-modal-btn wbs-modal-ok" type="button" id="wbs-switch-restart-now">' + esc(t('立即重启')) + '</button></div>' +
@@ -18320,12 +18336,14 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         state.accounts.forEach(function (account) { updateCreditCell(account.uid, account.credits, account.creditSegments); });
         return;
       }
-      state.accountLayoutKey = layoutKey;
+      // 布局键只在卡片真正重建成功后写入：先写键再重建时，一旦某张卡片抛错，
+      // 后续每次 render 都会命中上面的短路分支，列表永久空白（issue #6 实测现象）。
       if (!list) { list = el('div', 'wbs-acct-list'); accountsPane.insertBefore(list, accountsPane.firstChild); }
       if (typeof closeAccountNotePopover === 'function') closeAccountNotePopover();
       list.innerHTML = '';
       if (!state.accounts.length) {
         list.appendChild(el('div', 'wbs-empty', '还没有备份账号。打开/登录一次 WorkBuddy 后会自动备份，稍后再来查看。'));
+        state.accountLayoutKey = layoutKey;
         return;
       }
       state.accounts.forEach(function (a) {
@@ -18470,6 +18488,8 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
             });
         });
       });
+      // 卡片与事件全部就位后才记录布局键，保证下一次 render 的短路分支安全。
+      state.accountLayoutKey = layoutKey;
     }
 
     function looksOfficiallyMasked(value) {

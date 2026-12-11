@@ -162,7 +162,12 @@ function wdCompatRunningExe() {
   try {
     const out = require('child_process').execFileSync('powershell.exe', [
       '-NoProfile', '-NonInteractive', '-Command',
-      "(Get-Process -Name WorkBuddy,WorkBuddyAI -ErrorAction SilentlyContinue | Where-Object { $_.Path } | Select-Object -First 1 -ExpandProperty Path)",
+      // 5.12+ 的进程名是 WorkBuddy-app / WorkBuddyAI-app（由 *-app.exe 启动），
+      // 只匹配 WorkBuddy,WorkBuddyAI 永远取不到自定义安装目录的主程序（issue #6）。
+      // 优先返回 *-app.exe，其次退回同名启动器进程。
+      "$procs = @(Get-Process -Name 'WorkBuddy*','WorkBuddyAI*' -ErrorAction SilentlyContinue | Where-Object { $_.Path }); " +
+        "$app = @($procs | Where-Object { $_.Path -match '(?i)-app\\.exe$' } | Select-Object -First 1 -ExpandProperty Path); " +
+        'if (-not $app) { $app = @($procs | Select-Object -First 1 -ExpandProperty Path) }; $app',
     ], { timeout: 6000, encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
     const value = String(out || '').trim().split(/\r?\n/).map((line) => line.trim()).find(Boolean) || '';
     if (/\.exe$/i.test(value)) wdCompatRunningExe.cached = value;
@@ -184,7 +189,18 @@ function wdCompatWindowsExeCandidates(options = {}) {
   // WorkBuddy binaries available as key providers when importing their
   // encrypted account backups into a CodeBuddy profile.
   if (profileId === 'workbuddy-cn' || profileId === 'workbuddy-ai') {
-    if (configured) candidates.push(configured);
+    if (configured) {
+      // 自定义安装目录（如 E:\Program Files\com.tencent.pcgame.workbuddy\WorkBuddy.exe）
+      // 的 versions\ 就在启动器旁边而不是固定根目录下，先从配置路径向上两级找 *-app.exe；
+      // 顶层启动器不转发 --wd-compat-print-key，只能作为最后兜底（issue #6）。
+      const cfgDir = pathApi.dirname(configured);
+      for (const base of [cfgDir, pathApi.dirname(cfgDir)]) {
+        const before = candidates.length;
+        wdCompatVersionedExe(pathApi, base, '', candidates);
+        if (candidates.length > before) break;
+      }
+      candidates.push(configured);
+    }
   }
   const running = options.runningExe !== undefined ? String(options.runningExe || '').trim() : wdCompatRunningExe();
   if (running) candidates.push(running);
