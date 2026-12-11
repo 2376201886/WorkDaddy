@@ -1,7 +1,11 @@
 name: "Build"
 
-# 每次推送到 main / dev、每个 PR、每个版本标签，都会在 macOS / Windows / Linux
-# 上真实打包并校验产物；发布 Release 时在同一个 run 里把安装包附加到 Release。
+# 编排（一轮发布只打包一次）：
+# - PR / 推送 dev / 推送 main：只跑 verify（语法 + 全量测试），不打包；
+# - 推送版本标签：verify + 三平台打包 + 把产物附加到该标签的 Release（草稿）；
+# - workflow_dispatch：手动出包（不上传 Release）。
+# 早期版本在 tag push 和 release 事件上各建一次，一次发布要跑两轮三平台构建；
+# 现在 Release 由 tag run 自己创建，不再监听 release 事件，避免重复编译。
 on:
   push:
     branches:
@@ -17,16 +21,10 @@ on:
         description: "版本号（留空则读取 scripts/daemon.js 的 DAEMON_VERSION）"
         required: false
         default: ""
-  release:
-    types:
-      - released
 
 concurrency:
-  # 加上事件名：tag push（ref=1.4.1）与 release 事件（ref 相同）会共用同一个
-  # 并发组，push 构建的 cancel-in-progress 曾把 release 构建整体取消，
-  # 导致发布产物没有附加。拆组后两者互不干扰。
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name }}
-  cancel-in-progress: ${{ github.event_name != 'release' }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -95,6 +93,8 @@ jobs:
   build:
     name: "Build (${{ matrix.name }})"
     needs: verify
+    # 只有版本标签和手动触发才真正打包：日常推送与 PR 只验证源码。
+    if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -306,42 +306,14 @@ jobs:
       - name: "Check for uncommitted changes"
         run: git diff --exit-code
 
-  comment:
-    name: "PR summary"
-    needs: build
-    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      pull-requests: write
-    steps:
-      - name: "Create or update build comment"
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          PR: ${{ github.event.pull_request.number }}
-          SHA: ${{ github.event.pull_request.head.sha }}
-          SUFFIX: wd-pr-${{ github.event.pull_request.number }}
-        run: |
-          set -euo pipefail
-          marker='<!-- workdaddy-build -->'
-          # 同名 workflow 的并发会取消旧运行，这里只更新机器人自己的评论，避免刷屏。
-          comment_id="$(gh api --paginate "repos/$REPO/issues/$PR/comments?per_page=100" \
-            --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.body | contains(\"$marker\"))) | .id" | sed -n '1p')"
-          body="$(printf '%s\n**构建通过：macOS / Windows / Linux**\n\n- 提交：`%s`\n- 产物：`%s-macos`、`%s-linux`、`%s-windows`\n' \
-            "$marker" "$SHA" "$SUFFIX" "$SUFFIX" "$SUFFIX")"
-          if [ -n "$comment_id" ]; then
-            gh api -X PATCH "repos/$REPO/issues/comments/$comment_id" -f body="$body" >/dev/null
-          else
-            gh api -X POST "repos/$REPO/issues/$PR/comments" -f body="$body" >/dev/null
-          fi
-
   publish:
     name: "Publish release assets"
     needs:
       - verify
       - build
-    if: github.event_name == 'release'
+    # 标签推送这一轮就产出 Release：默认建草稿，便于先校对更新说明再发布；
+    # 已经手工建好 Release（草稿或已发布）时直接复用并覆盖同名产物。
+    if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -356,7 +328,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          TAG: ${{ github.event.release.tag_name }}
+          TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
           # upload-artifact 会保留 release/ 之后的相对目录（macos/、linux/、windows/），
@@ -367,6 +339,11 @@ jobs:
             exit 1
           fi
           find dist -type f -print0 | xargs -0 sha256sum | sed -E 's|  dist/([^/]+/)*|  |' | sort -k2 > sums.txt
+          if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+            echo "复用已存在的 Release $TAG"
+          else
+            gh release create "$TAG" --repo "$REPO" --draft --verify-tag --title "$TAG" --generate-notes
+          fi
           gh release upload "$TAG" --repo "$REPO" "${files[@]}" --clobber
           gh release view "$TAG" --repo "$REPO" --json body --jq .body > body.md
           python3 - <<'PY'
@@ -385,4 +362,4 @@ jobs:
           pathlib.Path('notes.md').write_text(notes, encoding='utf-8')
           PY
           gh release edit "$TAG" --repo "$REPO" --notes-file notes.md
-          echo "已发布 $TAG：${#files[@]} 个安装包"
+          echo "已写入 $TAG 的 Release：${#files[@]} 个安装包（草稿状态下核对更新说明后即可发布）"
