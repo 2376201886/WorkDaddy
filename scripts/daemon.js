@@ -156,6 +156,7 @@ const { fetchUsageSinceAnchor, startOfLocalDay } = require('./credit-request-usa
 const { createCreditHistorySync, historyRange } = require('./credit-history-sync.js');
 const { createCreditUsageStore } = require('./credit-usage-store.js');
 const { scanTokenStatsCached, tokenStatsCacheReady } = require('./token-stats.js');
+const { queryUsageDetail } = require('./usage-detail.js');
 const { classifyCheckinResult, checkinEndpointsForToken } = require('./checkin-result.js');
 const {
   DAY_MS: TOKEN_REFRESH_DAY_MS,
@@ -564,9 +565,10 @@ const primaryAccountStore = createPrimaryAccountStore(DATA_DIR, (uid) => fs.exis
 // 1.4.1：移除自动化收藏功能及其 workdaddy.dev 点赞接口（不再向原作者服务器发送
 //         本机标识）；面板拉伸治本——毛玻璃保留，改为面板自身布局/绘制隔离
 //         （contain）加拖拽期图层提升（will-change），CodeBuddy 重页面不再跟随重排。
+// 1.4.2：新增 /api/usage/detail 用量明细（逐轮积分 + 输入/输出/缓存命中率，可下钻到单次调用）。
 // SemVer 2.0.0：PATCH 只放修复；兼容新增功能用 MINOR（1.3.0 起按此执行）。
-const DAEMON_VERSION = '1.4.1';
-const DAEMON_BUILD_ID = 'release-1.4.1-no-telemetry';
+const DAEMON_VERSION = '1.4.2';
+const DAEMON_BUILD_ID = 'release-1.4.2-usage-detail';
 configureAutomationRuntime({version: DAEMON_VERSION, profileId: PROFILE.id, platform: process.platform});
 const automationDiscovery = createAutomationDiscovery({
   // Public source metadata is shared; compatibility and installed tasks stay profile-specific.
@@ -11880,6 +11882,31 @@ function handleApi(req, res) {
       const status = /日期范围|开始日期/.test(String(e && e.message)) ? 400 : 500;
       return json(res, status, { ok: false, error: e.message || '读取会话统计失败' });
       });
+  }
+
+  if (req.method === 'GET' && p === '/api/usage/detail') {
+    // 用量明细读的是客户端本地 transcript（~/.workbuddy/projects/*/*.jsonl）
+    // 与 session_usage.credit_json 的轮次级积分，仅 WorkBuddy 系客户端适用。
+    if (PROFILE.kind !== 'workbuddy') {
+      return json(res, 400, { ok: false, error: '当前客户端暂不支持用量明细' });
+    }
+    try {
+      const days = Math.max(1, Math.min(90, Number(url.searchParams.get('days') || 30)));
+      const detail = queryUsageDetail({
+        dataRoot: PROFILE.dataRoot,
+        dbPath: PROFILE.sessionDb,
+        cacheFile: path.join(DATA_DIR, 'usage-detail-cache.json'),
+        days,
+        account: url.searchParams.get('account') || '',
+        model: url.searchParams.get('model') || '',
+        session: url.searchParams.get('session') || '',
+        turn: url.searchParams.get('turn') || '',
+      });
+      return json(res, 200, { ok: true, generatedAt: Date.now(), source: 'local-transcript', ...detail });
+    } catch (e) {
+      log('[usage-detail] 统计失败: ' + e.message);
+      return json(res, 500, { ok: false, error: e.message || '读取用量明细失败' });
+    }
   }
 
   if (req.method === 'GET' && p === '/api/credit-stats') {
