@@ -11,6 +11,20 @@ const { normalizeAutomationModelId, selectAutomationModel, verifyAutomationModel
 
 const builtIn = JSON.parse(fs.readFileSync(path.join(__dirname, '../scripts/builtin/automations/keep-accounts-active.json'), 'utf8'));
 
+// 会话步骤可能被 logic.catch 包一层，断言需要递归查找
+function findStep(task, op) {
+  const walk = (list) => {
+    for (const step of list || []) {
+      if (!step) continue;
+      if (step.op === op) return step;
+      const nested = walk(step.steps) || walk(step.onError) || walk(step.prepare);
+      if (nested) return nested;
+    }
+    return null;
+  };
+  return walk(task.steps);
+}
+
 test('V2 session sends accept a model ID without changing the protocol version', async () => {
   assert.equal(SCHEMA_VERSION, 3);
   const seen = [];
@@ -23,8 +37,8 @@ test('V2 session sends accept a model ID without changing the protocol version',
     { op: 'session.create', model: 'deepseek-v4.1-flash' },
     { op: 'session.send', model: 'deepseek-v4.1-flash' },
   ]);
-  assert.equal(builtIn.schemaVersion, 2);
-  assert.equal(builtIn.steps[0].steps.find(step => step.op === 'session.create').model, 'hy4flash-free');
+  assert.equal(builtIn.schemaVersion, 3);
+  assert.equal(findStep(builtIn, 'session.create').model, 'auto:free');
   assert.doesNotThrow(() => validateTask(builtIn));
 });
 
@@ -32,12 +46,26 @@ test('the revised builtin upgrades only the unchanged installed task', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wd-model-builtin-'));
   const file = path.join(__dirname, '../scripts/builtin/automations/keep-accounts-active.json');
   try {
-    const old = structuredClone(builtIn);
-    old.schemaVersion = 1;
-    delete old.revision;
-    delete old.upgradeFromContentHashes;
-    old.description = '依次切换所有账号，新建会话发送 1+1=，按会话回执等待回复完成，最后恢复开始时的账号。';
-    delete old.steps[0].steps.find(step => step.op === 'session.create').model;
+    // 显式重建 revision 1 的历史内容：只有这份内容未改动过，内置升级才允许覆盖，
+    // 否则会把用户手改过的任务一起冲掉。其哈希必须命中 upgradeFromContentHashes。
+    const old = {
+      schemaVersion: 1,
+      id: builtIn.id,
+      name: '逐账号例行发送固定提示词消息',
+      description: '依次切换所有账号，新建会话发送 1+1=，按会话回执等待回复完成，最后恢复开始时的账号。',
+      variables: {},
+      trigger: { type: 'manual', types: [], oncePerNavigation: true },
+      schedule: { type: 'manual' },
+      steps: [{
+        op: 'account.forEach', accounts: 'all', switch: true, steps: [
+          { op: 'logic.delay', ms: 1500 },
+          { op: 'session.create', message: '1+1=', saveAs: 'receipt' },
+          { op: 'session.wait', timeoutMs: 180000, receipt: '{{vars.receipt}}' },
+        ],
+      }],
+      onSuccess: [{ op: 'notify.toast', level: 'success', message: '所有账号已按序处理完毕，已恢复开始时的账号' }],
+      onFailure: [{ op: 'notify.toast', level: 'error', message: '存在账号未完成处理，已尝试恢复开始时的账号' }],
+    };
     const oldFile = path.join(dir, 'old.json');
     fs.writeFileSync(oldFile, JSON.stringify(old));
     installBuiltinTask(dir, oldFile);
@@ -47,8 +75,8 @@ test('the revised builtin upgrades only the unchanged installed task', () => {
     assert.equal(installBuiltinTask(dir, file).status, 'upgraded');
     const upgraded = readAutomations(dir)[0];
     assert.equal(upgraded.enabled, false);
-    assert.equal(upgraded.schemaVersion, 2);
-    assert.equal(upgraded.steps[0].steps.find(step => step.op === 'session.create').model, 'hy4flash-free');
+    assert.equal(upgraded.schemaVersion, 3);
+    assert.equal(findStep(upgraded, 'session.create').model, 'auto:free');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -58,9 +86,27 @@ test('a mismatched marker hash still upgrades a known builtin release', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wd-model-marker-'));
   const file = path.join(__dirname, '../scripts/builtin/automations/keep-accounts-active.json');
   try {
-    const shipped = structuredClone(builtIn);
-    shipped.revision = 2;
-    shipped.description = '依次切换所有账号，使用 Deepseek-V4.1-Flash 新建会话发送 1+1=，按会话回执等待回复完成，最后恢复开始时的账号。';
+    // 显式重建 1.5.x 出厂落盘的 revision 2 内容（Deepseek 模型 + 手动触发）。
+    // 只有它的哈希命中历史链，才能证明「标记哈希错位」不再阻断升级。
+    const shipped = {
+      schemaVersion: 2,
+      id: builtIn.id,
+      revision: 2,
+      name: '逐账号例行发送固定提示词消息',
+      description: '依次切换所有账号，使用 Deepseek-V4.1-Flash 新建会话发送 1+1=，按会话回执等待回复完成，最后恢复开始时的账号。',
+      variables: {},
+      trigger: { type: 'manual', types: [], oncePerNavigation: true },
+      schedule: { type: 'manual' },
+      steps: [{
+        op: 'account.forEach', accounts: 'all', switch: true, steps: [
+          { op: 'logic.delay', ms: 1500 },
+          { op: 'session.create', message: '1+1=', model: 'deepseek-v4.1-flash', saveAs: 'receipt' },
+          { op: 'session.wait', timeoutMs: 180000, receipt: '{{vars.receipt}}' },
+        ],
+      }],
+      onSuccess: [{ op: 'notify.toast', level: 'success', message: '所有账号已按序处理完毕，已恢复开始时的账号' }],
+      onFailure: [{ op: 'notify.toast', level: 'error', message: '存在账号未完成处理，已尝试恢复开始时的账号' }],
+    };
     const shippedFile = path.join(dir, 'v2.json');
     fs.writeFileSync(shippedFile, JSON.stringify(shipped));
     installBuiltinTask(dir, shippedFile);
@@ -71,8 +117,8 @@ test('a mismatched marker hash still upgrades a known builtin release', () => {
     fs.writeFileSync(markerFile, JSON.stringify(markers));
     assert.equal(installBuiltinTask(dir, file).status, 'upgraded');
     const upgraded = readAutomations(dir)[0];
-    assert.match(upgraded.description, /Hy4 flash/);
-    assert.equal(upgraded.steps[0].steps.find(step => step.op === 'session.create').model, 'hy4flash-free');
+    assert.equal(upgraded.schemaVersion, 3);
+    assert.equal(findStep(upgraded, 'session.create').model, 'auto:free');
     assert.equal(JSON.parse(fs.readFileSync(markerFile, 'utf8'))[shipped.id].managed, true);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });

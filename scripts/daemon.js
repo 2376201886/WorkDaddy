@@ -580,9 +580,12 @@ const primaryAccountStore = createPrimaryAccountStore(DATA_DIR, (uid) => fs.exis
 // 1.5.2：内置任务描述同步为 Hy4 flash；升级标记哈希与落盘内容不一致时不再永久跳过升级。
 // 1.5.3：WorkBuddy 5.12+ 的 versions\<ver>\WorkBuddy-app.exe 按官方客户端处理，
 //         修复升级后账号页为空（issue #10）。
+// 1.5.4：签到保活增强——会话模型自动挑选菜单里第一个免费模型（auto:free，不写死模型 ID），
+//         签到会话按会话 ID 归入「每日签到」分组，逐账号每日 09:00 自动保活
+//         （今日已活跃账号不切换、不发送）。
 // SemVer 2.0.0：PATCH 只放修复；兼容新增功能用 MINOR（1.3.0 起按此执行）。
-const DAEMON_VERSION = '1.5.3';
-const DAEMON_BUILD_ID = 'release-1.5.3-app-target';
+const DAEMON_VERSION = '1.5.4';
+const DAEMON_BUILD_ID = 'release-1.5.4-free-model-checkin';
 configureAutomationRuntime({version: DAEMON_VERSION, profileId: PROFILE.id, platform: process.platform});
 const automationDiscovery = createAutomationDiscovery({
   // Public source metadata is shared; compatibility and installed tasks stay profile-specific.
@@ -4434,6 +4437,28 @@ function startAutomationRun(task, event = null) {
           }
           lastReceipt = {ok:true,accountUid,conversationId:snapshot.conversationId,userMessageId:snapshot.userMessageId,requestId:snapshot.requestId,baselineAssistantId:before && before.conversationId===snapshot.conversationId ? before.assistantId : ''};
           if (modelId) lastReceipt.model = modelId;
+          // 签到/保活会话没有固定工作目录，按会话 ID 收进分组；登记失败只记日志，
+          // 不能因为分组没记上就把已经发出的消息判成失败（会诱发重复发送）。
+          if (op === 'session.create' && detail.group) {
+            const groupName = String(detail.group).slice(0, 24);
+            try {
+              // 注入脚本可能刚随页面加载就位，登记失败时短暂重试一次即可。
+              let value = null;
+              for (let attempt = 0; attempt < 2 && !(value && value.ok); attempt++) {
+                if (attempt) await cancellableWait(400, isCancelled).catch(() => {});
+                const hooked = await cdpSend('Runtime.evaluate', {
+                  expression: '(function(){var h=window.__wbsSidebarGroups;if(!h||typeof h.addSession!=="function")return {ok:false,error:"hook-unavailable"};return h.addSession(' +
+                    JSON.stringify(groupName) + ',' + JSON.stringify(snapshot.conversationId) + ');})()',
+                  returnByValue: true,
+                });
+                value = hooked && hooked.result && hooked.result.value;
+              }
+              appendRunLog('session:group:' + (value && value.ok ? 'ok' : 'failed:') + groupName);
+              if (value && value.ok) lastReceipt.group = groupName;
+            } catch (error) {
+              appendRunLog('session:group:error:' + String((error && error.message) || error).slice(0, 120));
+            }
+          }
           return lastReceipt;
         }
         await cancellableWait(100,isCancelled);

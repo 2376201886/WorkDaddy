@@ -77,7 +77,7 @@ for (const [id, zh, en, example, descriptionZh, descriptionEn] of [
   ['logic.forEach', '循环列表', 'Iterate list', {op:'logic.forEach',items:'{{vars.items}}',steps:[]}, '遍历最多 1000 项，使用 vars.item 和 vars.index，退出后恢复上下文。', 'Iterate up to 1000 entries via vars.item and vars.index; restore context on exit.'],
   ['logic.break', '退出循环', 'Break loop', {op:'logic.break'}, '退出最近一层列表、重复或账号循环。', 'Exit the nearest list, repeat or account loop.'],
   ['logic.waitUntil', '等待条件', 'Wait for condition', {op:'logic.waitUntil',timeoutMs:10000,intervalMs:250,steps:[],condition:{left:'{{vars.ready}}',operator:'truthy'}}, '立即执行查询步骤并检查条件；超时失败，可取消。', 'Immediately run polling steps and check a condition; cancellable with timeout.'],
-  ['session.create', '新建会话并发送', 'Create and send', {op:'session.create',message:'你好',model:'deepseek-v4.1-flash',cwd:'/Users/me/project',saveAs:'receipt'}, '保存现有新建页草稿后发送第一条消息；V2 可选 model（精确模型 ID），发送后恢复原新建任务模型偏好；V2 可选 cwd（绝对路径）或 workspace（侧栏工作区名）指定新会话的工作目录，不指定则落在 WorkBuddy 默认目录（~/WorkBuddy/<时间戳>）；工作区不存在或绑定校验不通过时拒绝发送，不会退回默认目录。返回绑定账号、会话和请求的回执。', 'Preserve a New Task draft and send the first message. V2 accepts an optional model ID and restores the New Task model preference after sending. V2 also accepts an optional cwd (absolute path) or workspace (sidebar workspace name) to bind the new conversation to that working directory; without it the conversation lands in the WorkBuddy default directory (~/WorkBuddy/<timestamp>). A missing workspace or a failed binding check aborts the send instead of falling back to the default directory. Returns an account/conversation/request receipt.'],
+  ['session.create', '新建会话并发送', 'Create and send', {op:'session.create',message:'你好',model:'deepseek-v4.1-flash',cwd:'/Users/me/project',saveAs:'receipt'}, '保存现有新建页草稿后发送第一条消息；V2 可选 model（精确模型 ID；传 auto:free 时由渲染器按积分倍率挑选菜单里第一个免费模型），可选 group（≤24 字）把新会话收进侧边栏同名分组，发送后恢复原新建任务模型偏好；V2 可选 cwd（绝对路径）或 workspace（侧栏工作区名）指定新会话的工作目录，不指定则落在 WorkBuddy 默认目录（~/WorkBuddy/<时间戳>）；工作区不存在或绑定校验不通过时拒绝发送，不会退回默认目录。返回绑定账号、会话和请求的回执。', 'Preserve a New Task draft and send the first message. V2 accepts an optional model ID (auto:free lets the renderer pick the first model with no credit multiplier) and an optional group (max 24 chars) that collects the new session into a sidebar group of that name, then restores the New Task model preference. V2 also accepts an optional cwd (absolute path) or workspace (sidebar workspace name) to bind the new conversation to that working directory; without it the conversation lands in the WorkBuddy default directory (~/WorkBuddy/<timestamp>). A missing workspace or a failed binding check aborts the send instead of falling back to the default directory. Returns an account/conversation/request receipt.'],
   ['session.send', '向指定可见会话发送', 'Send to visible session', {op:'session.send',conversationId:'{{vars.receipt.conversationId}}',message:'继续',model:'deepseek-v4.1-flash',saveAs:'receipt'}, '仅发送到已挂载且选中的指定会话；V2 可选 model（精确模型 ID），切换后会话保留该模型。草稿非空时拒绝，未确认发送不会自动重发。', 'Send only to a selected mounted conversation. V2 accepts an optional model ID, which remains selected in the conversation. Reject occupied drafts and never automatically resend unconfirmed sends.'],
   ['session.wait', '等待指定回复完成', 'Wait for bound reply', {op:'session.wait',receipt:'{{vars.receipt}}',timeoutMs:180000}, '按回执绑定账号、会话和请求等待完成；失败、取消或身份变化时退出。', 'Wait by account/conversation/request receipt; fail on errors, cancellation or identity changes.'],
   ['state.checkpoint', '保存检查点', 'Save checkpoint', {op:'state.checkpoint',key:'progress',value:{done:'{{vars.done}}'}}, '显式保存进度，使用 state.get 恢复；不会自动重放发送或其他副作用。', 'Explicitly save progress; restore with state.get. Never automatically replay sends or other side effects.'],
@@ -390,9 +390,15 @@ function validateSteps(steps, depth = 0, schemaVersion = 1) {
     const op = String(step.op || '').trim();
     if (op === 'account.forEach' && (step.prepare != null || step.condition != null)) {
       if (schemaVersion < 3) throw new Error('切换前筛选需要自动化协议 V3');
-      const allowed = new Set(['account.status', 'state.get', 'vars.set', 'time.now', 'value.number', 'log.write']);
-      if (step.prepare != null && (!Array.isArray(step.prepare) || step.prepare.some(item => !item || !allowed.has(item.op)))) throw new Error('prepare 仅支持只读账号状态、state.get、变量和日志步骤');
-      validateSteps(step.prepare || [], depth + 1, schemaVersion);
+      // logic.catch 只用于保证单个账号读取失败不中断整轮；内部步骤同样受白名单约束。
+      const allowed = new Set(['account.status', 'state.get', 'vars.set', 'time.now', 'value.number', 'log.write', 'logic.catch']);
+      const assertReadOnly = (list) => {
+        for (const item of (Array.isArray(list) ? list : [])) {
+          if (!item || !allowed.has(item.op)) throw new Error('prepare 仅支持只读账号状态、state.get、变量和日志步骤');
+          if (item.op === 'logic.catch') { assertReadOnly(item.steps || []); assertReadOnly(item.onError || []); }
+        }
+      };
+      if (step.prepare != null) { assertReadOnly(step.prepare); validateSteps(step.prepare, depth + 1, schemaVersion); }
       if (step.condition != null && (!step.condition || typeof step.condition !== 'object' || Array.isArray(step.condition))) throw new Error('筛选 condition 必须是条件对象');
     }
     if (op === 'log.write') {
@@ -432,6 +438,12 @@ function validateSteps(steps, depth = 0, schemaVersion = 1) {
       }
       if (Object.hasOwn(step, 'workspace') && (typeof step.workspace !== 'string' || !step.workspace.trim())) {
         throw new Error('workspace 必须是非空字符串工作区名称');
+      }
+    }
+    if (op === 'session.create' && Object.hasOwn(step, 'group')) {
+      if (schemaVersion < 2) throw new Error('会话归组需要自动化协议 V2');
+      if (typeof step.group !== 'string' || !step.group.trim() || step.group.trim().length > 24 || /[\x00-\x1f\x7f]/.test(step.group)) {
+        throw new Error('group 必须是 1–24 字符的分组名称');
       }
     }
     if (['logic.sequence', 'logic.repeat', 'logic.retry', 'logic.catch', 'logic.forEach', 'logic.waitUntil', 'account.forEach'].includes(op)) validateSteps(step.steps || [], depth + 1, schemaVersion);

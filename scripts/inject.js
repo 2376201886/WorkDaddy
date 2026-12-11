@@ -199,12 +199,18 @@ function sgSetHas(set, path) {
   return false;
 }
 
-// mode: all | group | unassigned。members 是当前分组成员，union 是所有分组的并集。
-function sgRowKeeps(cwd, selection) {
+// mode: all | group | unassigned。members 是当前分组成员目录，union 是所有分组的并集；
+// ids/unionIds 是同一套语义的会话成员（按 conversationId），用于没有工作目录的会话。
+function sgRowKeeps(cwd, selection, id) {
   if (!selection || selection.mode === 'all') return true;
   var path = String(cwd || '');
-  if (!path) return selection.mode === 'unassigned';
-  if (selection.mode === 'unassigned') return !sgSetHas(selection.union, path);
+  var key = String(id || '');
+  if (selection.mode === 'unassigned') {
+    if (key && selection.unionIds && selection.unionIds.has(key)) return false;
+    return path ? !sgSetHas(selection.union, path) : true;
+  }
+  if (key && selection.ids && selection.ids.has(key)) return true;
+  if (!path) return false;
   return sgSetHas(selection.members, path);
 }
 
@@ -212,7 +218,7 @@ function sgMissingSessions(items, selection, mounted) {
   if (selection.mode !== 'group') return [];
   var seen = new Set(mounted);
   return (items || []).filter(function (item) {
-    if (!item.id || seen.has(item.id) || !sgRowKeeps(item.cwd, selection)) return false;
+    if (!item.id || seen.has(item.id) || !sgRowKeeps(item.cwd, selection, item.id)) return false;
     seen.add(item.id);
     return true;
   });
@@ -269,8 +275,15 @@ function createSidebarGroups(options) {
         var path = normalize(String(member || ''));
         if (path && members.indexOf(path) < 0) members.push(path);
       });
+      // 会话成员：有些会话不在任何工作目录分组里（例如自动化新建的保活会话），
+      // 只能按 conversationId 收录。上限防止存储被写爆。
+      var sessions = [];
+      (Array.isArray(raw.sessions) ? raw.sessions : []).forEach(function (item) {
+        var value = String(item || '').trim().slice(0, 128);
+        if (value && /^[A-Za-z0-9_-]+$/.test(value) && sessions.indexOf(value) < 0 && sessions.length < 500) sessions.push(value);
+      });
       seen[id] = true; named[name] = true;
-      out.push({ id: id, name: name, color: /^#[0-9a-fA-F]{6}$/.test(String(raw.color || '')) ? raw.color : '#4f86ff', members: members });
+      out.push({ id: id, name: name, color: /^#[0-9a-fA-F]{6}$/.test(String(raw.color || '')) ? raw.color : '#4f86ff', members: members, sessions: sessions });
     });
     return out;
   }
@@ -311,14 +324,16 @@ function createSidebarGroups(options) {
 
   function selectionOf() {
     var union = new Set();
+    var unionIds = new Set();
     state.groups.forEach(function (group) {
       group.members.forEach(function (member) { union.add(member); });
+      (group.sessions || []).forEach(function (id) { unionIds.add(id); });
     });
-    if (state.selected === ALL) return { mode: 'all', members: union, union: union };
-    if (state.selected === UNASSIGNED) return { mode: 'unassigned', members: union, union: union };
+    if (state.selected === ALL) return { mode: 'all', members: union, union: union, ids: unionIds, unionIds: unionIds };
+    if (state.selected === UNASSIGNED) return { mode: 'unassigned', members: union, union: union, ids: new Set(), unionIds: unionIds };
     var group = state.groups.filter(function (item) { return item.id === state.selected; })[0];
-    if (!group) return { mode: 'all', members: union, union: union };
-    return { mode: 'group', members: new Set(group.members), union: union };
+    if (!group) return { mode: 'all', members: union, union: union, ids: unionIds, unionIds: unionIds };
+    return { mode: 'group', members: new Set(group.members), union: union, ids: new Set(group.sessions || []), unionIds: unionIds };
   }
 
   function setHidden(el, hidden) {
@@ -428,7 +443,9 @@ function createSidebarGroups(options) {
       var cwd = state.cwdById ? (state.cwdById[card.getAttribute('data-conversation-id')] || '') : '';
       // 卡片和所属目录用同一套判据：否则目录留下了、里面的会话却被隐藏，点开是空的
       var path = cwd || spacePath;
-      var keep = !path || sgRowKeeps(path, selection);
+      // 没有工作目录的会话（云端、自动化）也能靠会话成员进入分组，
+      // 因此判据统一交给 sgRowKeeps，不再按「无路径」直接放行。
+      var keep = sgRowKeeps(path, selection, card.getAttribute('data-conversation-id'));
       setHidden(card, !keep);
       if (keep) {
         if (prefix) keepPrefix[prefix] = true;
@@ -615,6 +632,18 @@ function createSidebarGroups(options) {
       html += memberRow(path, editing.members.indexOf(path) >= 0);
     });
     html += '</div>';
+    if (editing.sessions && editing.sessions.length) {
+      var titles = Object.create(null);
+      (state.sessionTitles || []).forEach(function (item) { if (item && item.id) titles[item.id] = item.title; });
+      html += '<div class="wbs-sg-members-head">' + esc(t('已收录会话')) + '（' + editing.sessions.length + '）</div>' +
+        '<div class="wbs-sg-members">';
+      editing.sessions.forEach(function (id) {
+        var title = titles[id] || id;
+        html += '<div class="wbs-sg-session"><span class="wbs-sg-member-path" title="' + escAttr(title) + '">' + esc(title) + '</span>' +
+          groupIconButton('session-remove', '移出分组', 'close') + '</div>';
+      });
+      html += '</div>';
+    }
     body.innerHTML = html;
   }
 
@@ -751,6 +780,45 @@ function createSidebarGroups(options) {
     apply();
   }
 
+  // 会话成员：自动化（签到/保活）产生的会话没有固定工作目录，只能按会话 ID 收录。
+  function removeSessionFromGroup(groupIdValue, sessionId) {
+    var group = state.groups.filter(function (item) { return item.id === groupIdValue; })[0];
+    if (!group || !sessionId) return;
+    group.sessions = (group.sessions || []).filter(function (id) { return id !== sessionId; });
+    writeStore();
+    renderMembers();
+    renderBar();
+    apply();
+  }
+
+  function ensureGroupByName(name) {
+    // 分组名是自动化与分组之间的稳定标识，不能走 i18n，否则英文客户端会建出另一个组。
+    var wanted = String(name || '').trim().slice(0, 24) || '每日签到';
+    var group = state.groups.filter(function (item) { return item.name === wanted; })[0];
+    if (group) {
+      if (!Array.isArray(group.sessions)) group.sessions = [];
+      return group;
+    }
+    group = { id: groupId(), name: wanted, color: '#4f86ff', members: [], sessions: [] };
+    state.groups.push(group);
+    return group;
+  }
+
+  // 供守护进程在会话创建成功后登记归属：window.__wbsSidebarGroups.addSession('每日签到', id)
+  function addSessionToGroup(name, sessionId) {
+    var id = String(sessionId || '').trim();
+    if (!/^[A-Za-z0-9_-]{1,128}$/.test(id)) return { ok: false, error: '会话 ID 无效' };
+    // 先读一次最新存储，避免覆盖其他标签页/窗口刚做的分组改动
+    readStore();
+    var group = ensureGroupByName(name);
+    var added = group.sessions.indexOf(id) < 0;
+    if (added) group.sessions.push(id);
+    writeStore();
+    renderBar();
+    apply();
+    return { ok: true, groupId: group.id, name: group.name, added: added };
+  }
+
   function onModalClick(event) {
     var target = event.target;
     if (target === createEl) { closeCreateGroup(); return; }
@@ -777,6 +845,8 @@ function createSidebarGroups(options) {
     if (hit('data-sg-confirm-delete')) { deleteGroup(editingId); return; }
     if (hit('data-sg-cancel')) { selectEditingGroup(editingId); return; }
     if (hit('data-sg-create')) { createGroup(); return; }
+    var removeSession = hit('data-sg-session-remove');
+    if (removeSession) { removeSessionFromGroup(editingId, removeSession.getAttribute('data-sg-session-remove')); return; }
     if (hit('data-sg-close')) { closeModal(); }
   }
 
@@ -885,6 +955,9 @@ function createSidebarGroups(options) {
       '.wbs-sg-members{display:flex;flex-direction:column}',
       '.wbs-sg-directory{min-width:0;padding:3px 0}',
       '.wbs-sg-directory+.wbs-sg-directory{border-top:1px solid var(--wb-border-subtle)}',
+      '.wbs-sg-session{display:flex;align-items:center;gap:7px;padding:4px 5px;border-radius:6px;font-size:12px;font-weight:500;color:var(--wb-color-text-primary);min-width:0}',
+      '.wbs-sg-session:hover{background:var(--wb-bg-hover,#f4f4f4)}',
+      '.wbs-sg-session .wbs-sg-member-path{flex:1 1 auto}',
       '.wbs-sg-member{display:flex;align-items:center;gap:7px;padding:4px 5px;border-radius:6px;font-size:12px;font-weight:500;color:var(--wb-color-text-primary);cursor:pointer;min-width:0}',
       '.wbs-sg-member:has(input:checked){background:var(--wb-bg-tertiary)}',
       '.wbs-sg-member:hover{background:var(--wb-bg-hover,#f4f4f4)}',
@@ -907,6 +980,24 @@ function createSidebarGroups(options) {
 
   function start() {
     readStore();
+    // 供守护进程登记会话归属（签到/保活任务）。重复注入时以最新实例为准。
+    try {
+      window.__wbsSidebarGroups = {
+        version: 1,
+        addSession: function (name, sessionId) { return addSessionToGroup(name, sessionId); },
+        removeSession: function (name, sessionId) {
+          var group = state.groups.filter(function (item) { return item.name === String(name || '').trim(); })[0];
+          if (!group) return { ok: false, error: '分组不存在' };
+          removeSessionFromGroup(group.id, String(sessionId || '').trim());
+          return { ok: true };
+        },
+        list: function () {
+          return state.groups.map(function (item) {
+            return { id: item.id, name: item.name, members: item.members.slice(), sessions: (item.sessions || []).slice() };
+          });
+        },
+      };
+    } catch (e) {}
     injectStyle();
     ensureBar();
     observe();
@@ -970,6 +1061,7 @@ function createSidebarGroups(options) {
 
   function destroy() {
     disposed = true;
+    try { if (window.__wbsSidebarGroups && window.__wbsSidebarGroups.version === 1) delete window.__wbsSidebarGroups; } catch (e) {}
     if (applyTimer) { clearTimeout(applyTimer); applyTimer = null; }
     if (refreshTimer) { clearInterval(refreshTimer); refreshTimer = null; }
     if (mountTimer) { clearInterval(mountTimer); mountTimer = null; }
@@ -2345,6 +2437,9 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '暂无可选工作目录': 'No working directories available',
     '暂时无法读取会话名称': 'Session names are temporarily unavailable',
     '更多会话': 'More sessions',
+    '已收录会话': 'Sessions collected',
+    '移出分组': 'Remove from group',
+    '每日签到': 'Daily check-in',
     '正在读取工作目录…': 'Loading working directories…',
     '分组颜色': 'Group color',
     '个目录': 'workspaces',
@@ -2594,6 +2689,13 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     "页面就绪后立即检查首页弹窗与运营位，每 300 毫秒补查，持续约 30 秒；重新出现的弹窗继续关闭，快速切换账号时重新检测新页面。": "Check home popups and promotional slots every 300 ms for about 30 seconds. Close any that reappear and restart detection after account switches.",
     "所有账号已按序处理完毕，已恢复开始时的账号": "All accounts have been processed. The starting account has been restored.",
     "存在账号未完成处理，已尝试恢复开始时的账号": "Some accounts could not be processed. An attempt was made to restore the starting account.",
+    "逐账号自动保活": "Keep every account active automatically",
+    "每天 09:00 检查各账号今日是否已活跃，仅对未活跃账号切换并发送一条消息保活；客户端加载或打开面板时补跑当天漏掉的一次。模型自动选择菜单里第一个免费模型，会话统一收进「每日签到」分组，结束后恢复原账号。": "Every day at 09:00 check whether each account is already active, switch only to inactive accounts and send one keep-alive message; a missed run is caught up when the client loads or the panel opens. The first free model in the menu is picked automatically, sessions are collected into the Daily check-in group, and the starting account is restored afterwards.",
+    "无法读取该账号的今日活跃状态，按未活跃处理": "Could not read today's activity for this account; treating it as inactive.",
+    "该账号保活未完成，已跳过": "Keep-alive did not finish for this account; skipped.",
+    "今日未活跃的账号已逐个保活，已恢复开始时的账号": "Inactive accounts have been kept alive. The starting account has been restored.",
+    "保活过程中存在账号未完成，已尝试恢复开始时的账号": "Some accounts were not kept alive. An attempt was made to restore the starting account.",
+    "分组不存在": "Group not found",
     "循环账号静默签到": "Check in across accounts without switching",
     "使用各账号 token 签到，不切换当前账号；跳过今日已签到账号。每小时、客户端加载和打开面板时检查。": "Check in using each account's token without switching accounts. Skip accounts already checked in today. Check hourly, when the client loads, and when the panel opens.",
     "该账号签到未成功，请检查登录状态或签到活动": "Check-in failed for this account. Check its login status and check-in availability.",
