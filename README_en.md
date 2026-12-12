@@ -17,6 +17,9 @@ CodeBuddy support targets its **Electron client window**; the chat composer runs
 >
 > Gitee mirror: [gitee.com/Ghost47/WorkDaddy](https://gitee.com/Ghost47/WorkDaddy) (source and releases are mirrored; updates fall back automatically when GitHub is unavailable).
 
+> [!TIP]
+> **WorkDaddy QQ group: 1140124404** — community support, release announcements, and quick questions. Bug reports are still welcome as GitHub Issues.
+
 ---
 
 ## Clients and feature scope

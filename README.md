@@ -17,6 +17,9 @@ CodeBuddy 支持范围为 **Electron 客户端窗口**；聊天输入区位于�
 >
 > Gitee 镜像：[gitee.com/Ghost47/WorkDaddy](https://gitee.com/Ghost47/WorkDaddy)（源码与 Release 同步，GitHub 不可用时自动降级）。
 
+> [!TIP]
+> **WorkDaddy QQ 交流群：1140124404** —— 使用答疑、版本更新提醒和问题反馈都可以在群里讨论；Bug 仍然欢迎提交到 GitHub Issue。
+
 ---
 
 #### 它能做什么

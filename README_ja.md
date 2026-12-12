@@ -17,6 +17,9 @@ CodeBuddy への対応は **Electron クライアントのウィンドウ** を�
 >
 > Gitee ミラー：[gitee.com/Ghost47/WorkDaddy](https://gitee.com/Ghost47/WorkDaddy)（ソースと Release を同期。GitHub に接続できない場合は自動的にフォールバックします）。
 
+> [!TIP]
+> **WorkDaddy QQ グループ：1140124404** — 使い方の質問、リリース情報、不具合の相談などにご利用ください。Bug 報告は引き続き GitHub Issue でも受け付けています。
+
 ---
 
 ## クライアントと機能の範囲
