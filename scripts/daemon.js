@@ -580,21 +580,18 @@ const primaryAccountStore = createPrimaryAccountStore(DATA_DIR, (uid) => fs.exis
 // 1.5.2：内置任务描述同步为 Hy4 flash；升级标记哈希与落盘内容不一致时不再永久跳过升级。
 // 1.5.3：WorkBuddy 5.12+ 的 versions\<ver>\WorkBuddy-app.exe 按官方客户端处理，
 //         修复升级后账号页为空（issue #10）。
-// 1.5.4：签到保活增强——会话模型自动挑选菜单里第一个免费模型（auto:free，不写死模型 ID），
-//         签到会话按会话 ID 归入「每日签到」分组，逐账号每日 09:00 自动保活
-//         （今日已活跃账号不切换、不发送）。
-// 1.6.0：自动化任务改为「是否自动运行」模式——任务列表的开关从「启用/停用」变为「自动运行」，
-//        关闭后只停止自动触发、保留手动运行；内置逐账号保活任务默认不自动运行，
-//        升级时按预设采用新的默认开关状态，定时与事件定义保留。
-// 1.6.1：会话用量浮层的缓存列改为读取 transcript 统计——客户端 normalizeUsage 会丢弃
-//        cache_read_input_tokens，store 永远读不到缓存；同时 store 只覆盖可见消息，
-//        与整段会话调用数不一致，故远端数据到达后整块接管输入/输出/缓存/积分。
-// 1.6.2：CodeBuddy 5.x 的 Token 统计改扫 <dataRoot>/projects/*.jsonl（issue #13）——
-//        旧 history 树改为 extraFiles 附加来源，不再用 files 数组短路默认扫描；
-//        原生会话归属取自 codebuddy.db 的 conversations 表。
+// 1.6.0：签到保活增强——会话模型自动挑选菜单里第一个免费模型（auto:free，不写死模型 ID），
+//        签到会话按会话 ID 归入「每日签到」分组，逐账号每日 09:00 自动保活
+//        （今日已活跃账号不切换、不发送）。
+//        自动化任务改为「自动运行」开关：关闭后只停止自动触发、保留手动运行，
+//        内置逐账号保活任务默认不自动运行，升级时按预设采用新的默认开关状态。
+//        会话用量浮层缓存列改读 transcript：客户端 normalizeUsage 会丢弃
+//        cache_read_input_tokens，且 store 只覆盖可见消息，故远端数据到达后整块接管。
+//        CodeBuddy 5.x 的 Token 统计改扫 <dataRoot>/projects/*.jsonl（issue #13），
+//        旧 history 树改为 extraFiles 附加来源，归属取自 codebuddy.db 的 conversations 表。
 // SemVer 2.0.0：PATCH 只放修复；兼容新增功能用 MINOR（1.3.0 起按此执行）。
-const DAEMON_VERSION = '1.6.2';
-const DAEMON_BUILD_ID = 'release-1.6.2-codebuddy-native-tokens';
+const DAEMON_VERSION = '1.6.0';
+const DAEMON_BUILD_ID = 'release-1.6.0-auto-run-checkin';
 configureAutomationRuntime({version: DAEMON_VERSION, profileId: PROFILE.id, platform: process.platform});
 const automationDiscovery = createAutomationDiscovery({
   // Public source metadata is shared; compatibility and installed tasks stay profile-specific.
