@@ -168,7 +168,9 @@ test('automation panel uses compact controls and preserves page-ready editing', 
   assert.match(pane, /id="wbs-auto-select-all"/);
   assert.match(pane, /id="wbs-auto-clear-logs"/);
   assert.doesNotMatch(pane, /wbs-auto-log-note/);
-  assert.match(pane, /任务已启用/);
+  // 开关语义改为「自动运行」：切换提示与关闭态文案同步更新。
+  assert.match(pane, /已开启自动运行/);
+  assert.match(pane, /自动运行已关闭/);
   assert.match(pane, /is-running/);
   assert.match(pane, /aria-busy="true"/);
   assert.match(pane, /item\.status === 'running'/);
