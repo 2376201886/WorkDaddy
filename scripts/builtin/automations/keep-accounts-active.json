@@ -1,22 +1,29 @@
 {
-  "schemaVersion": 2,
+  "schemaVersion": 3,
   "id": "keep-accounts-active-1-plus-1",
-  "revision": 3,
+  "revision": 6,
+  "applyEnabledOnUpgrade": true,
+  "applyEnabledSinceRevision": 5,
   "upgradeFromContentHashes": [
     "5da6eef70860f1d0893ab7490e92d16efcda607eaf34597fbd26f20c8bac7693",
     "202140a6fadb7facb4e707fe7a435660d860b2b778f6ac897a17c535a08e96f5",
-    "6e85fb61ac121472947a305d3fc51b6af232a484def5e0a9cf64a7b8d28929c9"
+    "6e85fb61ac121472947a305d3fc51b6af232a484def5e0a9cf64a7b8d28929c9",
+    "0f3ec99d53078c4b0a2bcc0bc800d2a5da59657c2d706274b6addd53bdbf4b58"
   ],
-  "name": "逐账号例行发送固定提示词消息",
-  "description": "依次切换所有账号，使用 Hy4 flash 新建会话发送 1+1=，按会话回执等待回复完成，最后恢复开始时的账号。",
-  "enabled": true,
+  "name": "逐账号自动保活",
+  "description": "默认关闭自动运行，只在你手动运行时执行。打开任务列表的「自动运行」开关后，每天 09:00 检查各账号今日是否已活跃，仅对未活跃账号切换并发送一条消息保活，客户端加载或打开面板时补跑当天漏掉的一次；模型自动选择菜单里第一个免费模型，会话统一收进「每日签到」分组，结束后恢复原账号。",
+  "enabled": false,
   "trigger": {
-    "type": "manual",
-    "types": [],
+    "type": "clientLoaded",
+    "types": [
+      "clientLoaded",
+      "panelOpened"
+    ],
     "oncePerNavigation": true
   },
   "schedule": {
-    "type": "manual"
+    "type": "daily",
+    "time": "09:00"
   },
   "variables": {},
   "steps": [
@@ -24,21 +31,57 @@
       "op": "account.forEach",
       "accounts": "all",
       "switch": true,
+      "prepare": [
+        {
+          "op": "logic.catch",
+          "steps": [
+            {
+              "op": "account.status",
+              "fields": [
+                "activity.today"
+              ],
+              "saveAs": "status"
+            }
+          ],
+          "onError": [
+            {
+              "op": "log.write",
+              "message": "无法读取该账号的今日活跃状态，按未活跃处理"
+            }
+          ]
+        }
+      ],
+      "condition": {
+        "left": "{{vars.status.activity.is_active}}",
+        "operator": "falsy"
+      },
       "steps": [
         {
           "op": "logic.delay",
           "ms": 1500
         },
         {
-          "op": "session.create",
-          "message": "1+1=",
-          "model": "hy4flash-free",
-          "saveAs": "receipt"
-        },
-        {
-          "op": "session.wait",
-          "timeoutMs": 180000,
-          "receipt": "{{vars.receipt}}"
+          "op": "logic.catch",
+          "steps": [
+            {
+              "op": "session.create",
+              "message": "1+1=",
+              "model": "auto:free",
+              "group": "每日签到",
+              "saveAs": "receipt"
+            },
+            {
+              "op": "session.wait",
+              "timeoutMs": 180000,
+              "receipt": "{{vars.receipt}}"
+            }
+          ],
+          "onError": [
+            {
+              "op": "log.write",
+              "message": "该账号保活未完成，已跳过"
+            }
+          ]
         }
       ]
     }
@@ -47,14 +90,14 @@
     {
       "op": "notify.toast",
       "level": "success",
-      "message": "所有账号已按序处理完毕，已恢复开始时的账号"
+      "message": "今日未活跃的账号已逐个保活，已恢复开始时的账号"
     }
   ],
   "onFailure": [
     {
       "op": "notify.toast",
       "level": "error",
-      "message": "存在账号未完成处理，已尝试恢复开始时的账号"
+      "message": "保活过程中存在账号未完成，已尝试恢复开始时的账号"
     }
   ]
 }

@@ -8,9 +8,9 @@ const {canManuallyRunTask,AGENT_EXAMPLES}=require('../scripts/automation');
 const {fetchGrowthStreak,createGrowthStreakCache}=require('../scripts/growth-active');
 const ui=fs.readFileSync(path.join(__dirname,'../scripts/inject.js'),'utf8');
 
-test('only manual tasks expose a direct run action, including disabled automatic tasks',()=>{
-  for(const task of [{},{trigger:{type:'manual'}},{trigger:{type:'pageReady',types:[]}}])assert.equal(canManuallyRunTask(task),true);
-  for(const task of [{trigger:{type:'pageReady'}},{trigger:{type:'panelOpened'},enabled:false},{trigger:{types:['clientLoaded','panelOpened']}},{schedule:{type:'interval',minutes:60}}])assert.equal(canManuallyRunTask(task),false);
+test('auto-run off keeps manual run available, while auto-run on hides it',()=>{
+  for(const task of [{},{trigger:{type:'manual'}},{trigger:{type:'pageReady',types:[]}},{trigger:{type:'pageReady'},enabled:false},{trigger:{type:'panelOpened'},enabled:false},{schedule:{type:'interval',minutes:60},enabled:false}])assert.equal(canManuallyRunTask(task),true);
+  for(const task of [{trigger:{type:'pageReady'}},{trigger:{types:['clientLoaded','panelOpened']}},{schedule:{type:'interval',minutes:60}}])assert.equal(canManuallyRunTask(task),false);
   assert.equal(AGENT_EXAMPLES.some(e=>e.id==='close-buddy-fuel'),false);
 });
 

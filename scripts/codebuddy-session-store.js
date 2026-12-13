@@ -1,5 +1,7 @@
 'use strict';
 
+const fs = require('fs');
+
 // Present the existing sessions contract to shared handlers. SQL runs against
 // an in-memory view, never against CodeBuddy's incompatible ItemTable schema.
 // Writes go through its main-process service so the official cache/UI update.
@@ -111,4 +113,25 @@ function listRecentConversations(dbPath, uid, since, limit = 10) {
   }
 }
 
-module.exports={createCodeBuddySessionStore,sessionRow,readConversationStatuses,listRecentConversations};
+// Token statistics attribute native transcripts by conversation. The v2 catalog
+// keeps the owner on each conversation row, so ownership survives even when the
+// transcript directory has no uid in its path.
+function listConversationOwners(dbPath) {
+  if (!dbPath || !fs.existsSync(dbPath)) return {};
+  const { DatabaseSync } = require('node:sqlite');
+  const db = new DatabaseSync(dbPath, { readOnly: true });
+  try {
+    const rows = db.prepare('SELECT id, user_id FROM conversations WHERE deleted_at IS NULL').all();
+    const owners = {};
+    for (const row of rows) {
+      const id = String(row.id || '').trim();
+      const uid = String(row.user_id || '').trim();
+      if (id && uid) owners[id] = uid;
+    }
+    return owners;
+  } finally {
+    db.close();
+  }
+}
+
+module.exports={createCodeBuddySessionStore,sessionRow,readConversationStatuses,listRecentConversations,listConversationOwners};

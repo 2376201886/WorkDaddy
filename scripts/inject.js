@@ -110,6 +110,64 @@ function collectConversationUsage(messages) {
   };
 }
 
+// 客户端 store 的 usage 会先经客户端的 normalizeUsage 归一化，只保留
+// inputTokens/outputTokens/lastTokens/maxAllowedSize/credit 等字段，缓存命中
+// （cache_read_input_tokens）在这一步就被丢弃，因此浮层从 store 永远读不到缓存。
+// 此外 store 只覆盖已在界面上完成的消息，与整段会话的模型调用数不同源。
+// remoteUsageState 因此用守护进程的 transcript 统计（/api/usage/detail）整块
+// 接管输入/输出/缓存/积分，保证四列同源；返回 null 表示无可用远端数据，
+// 调用方保留 store 的近似值。
+function remoteUsageState(state, remote, currentId) {
+  if (!remote || !remote.totals) return null;
+  if (currentId && remote.id !== currentId) return null;
+  var totals = remote.totals;
+  var calls = Number(totals.calls) || 0;
+  var input = Number(totals.input) || 0;
+  var output = Number(totals.output) || 0;
+  if (!calls || !(input > 0)) return null;
+  function modelKey(value) { return String(value || '').trim().toLowerCase(); }
+  // 模型显示名沿用 store 里的写法；transcript 只存模型 id。
+  var names = {};
+  (Array.isArray(state && state.models) ? state.models : []).forEach(function (model) {
+    if (model && model.modelId) names[modelKey(model.modelId)] = model.modelName;
+  });
+  var models = (Array.isArray(remote.byModel) ? remote.byModel : []).map(function (row) {
+    var id = String((row && row.model) || '');
+    var rowInput = Number(row && row.input) || 0;
+    var rowOutput = Number(row && row.output) || 0;
+    return {
+      modelId: id,
+      modelName: names[modelKey(id)] || id || '未知模型',
+      calls: Number(row && row.calls) || 0,
+      inputTokens: rowInput,
+      outputTokens: rowOutput,
+      tokens: rowInput + rowOutput,
+      credit: Number(row && row.credit) || 0,
+      creditKnown: true,
+      cacheRead: Number(row && row.cacheRead) || 0,
+      cacheKnown: true,
+    };
+  }).sort(function (a, b) { return b.tokens - a.tokens; });
+  if (!models.length) return null;
+  // 积分以 transcript 汇总为准；取不到时保留 store 已有的值，避免显示成 0。
+  var credit = Number(totals.credit);
+  if (!(credit > 0) && state && Number(state.credit) > 0) credit = Number(state.credit);
+  return {
+    records: (state && state.records) || [],
+    models: models,
+    calls: calls,
+    inputTokens: input,
+    outputTokens: output,
+    tokens: input + output,
+    credit: credit > 0 ? credit : 0,
+    creditKnown: true,
+    cacheRead: Number(totals.cacheRead) || 0,
+    cacheKnown: true,
+    cacheHitRate: Number(totals.hitRate) || 0,
+    source: 'transcript',
+  };
+}
+
 function conversationUsageHeadline(state) {
   if (!state) return { prefix: '共', message: '读取中…' };
   if (!(Number(state.calls) > 0)) return { prefix: '', message: '等待会话完成' };
@@ -199,12 +257,18 @@ function sgSetHas(set, path) {
   return false;
 }
 
-// mode: all | group | unassigned。members 是当前分组成员，union 是所有分组的并集。
-function sgRowKeeps(cwd, selection) {
+// mode: all | group | unassigned。members 是当前分组成员目录，union 是所有分组的并集；
+// ids/unionIds 是同一套语义的会话成员（按 conversationId），用于没有工作目录的会话。
+function sgRowKeeps(cwd, selection, id) {
   if (!selection || selection.mode === 'all') return true;
   var path = String(cwd || '');
-  if (!path) return selection.mode === 'unassigned';
-  if (selection.mode === 'unassigned') return !sgSetHas(selection.union, path);
+  var key = String(id || '');
+  if (selection.mode === 'unassigned') {
+    if (key && selection.unionIds && selection.unionIds.has(key)) return false;
+    return path ? !sgSetHas(selection.union, path) : true;
+  }
+  if (key && selection.ids && selection.ids.has(key)) return true;
+  if (!path) return false;
   return sgSetHas(selection.members, path);
 }
 
@@ -212,7 +276,7 @@ function sgMissingSessions(items, selection, mounted) {
   if (selection.mode !== 'group') return [];
   var seen = new Set(mounted);
   return (items || []).filter(function (item) {
-    if (!item.id || seen.has(item.id) || !sgRowKeeps(item.cwd, selection)) return false;
+    if (!item.id || seen.has(item.id) || !sgRowKeeps(item.cwd, selection, item.id)) return false;
     seen.add(item.id);
     return true;
   });
@@ -269,8 +333,15 @@ function createSidebarGroups(options) {
         var path = normalize(String(member || ''));
         if (path && members.indexOf(path) < 0) members.push(path);
       });
+      // 会话成员：有些会话不在任何工作目录分组里（例如自动化新建的保活会话），
+      // 只能按 conversationId 收录。上限防止存储被写爆。
+      var sessions = [];
+      (Array.isArray(raw.sessions) ? raw.sessions : []).forEach(function (item) {
+        var value = String(item || '').trim().slice(0, 128);
+        if (value && /^[A-Za-z0-9_-]+$/.test(value) && sessions.indexOf(value) < 0 && sessions.length < 500) sessions.push(value);
+      });
       seen[id] = true; named[name] = true;
-      out.push({ id: id, name: name, color: /^#[0-9a-fA-F]{6}$/.test(String(raw.color || '')) ? raw.color : '#4f86ff', members: members });
+      out.push({ id: id, name: name, color: /^#[0-9a-fA-F]{6}$/.test(String(raw.color || '')) ? raw.color : '#4f86ff', members: members, sessions: sessions });
     });
     return out;
   }
@@ -311,14 +382,16 @@ function createSidebarGroups(options) {
 
   function selectionOf() {
     var union = new Set();
+    var unionIds = new Set();
     state.groups.forEach(function (group) {
       group.members.forEach(function (member) { union.add(member); });
+      (group.sessions || []).forEach(function (id) { unionIds.add(id); });
     });
-    if (state.selected === ALL) return { mode: 'all', members: union, union: union };
-    if (state.selected === UNASSIGNED) return { mode: 'unassigned', members: union, union: union };
+    if (state.selected === ALL) return { mode: 'all', members: union, union: union, ids: unionIds, unionIds: unionIds };
+    if (state.selected === UNASSIGNED) return { mode: 'unassigned', members: union, union: union, ids: new Set(), unionIds: unionIds };
     var group = state.groups.filter(function (item) { return item.id === state.selected; })[0];
-    if (!group) return { mode: 'all', members: union, union: union };
-    return { mode: 'group', members: new Set(group.members), union: union };
+    if (!group) return { mode: 'all', members: union, union: union, ids: unionIds, unionIds: unionIds };
+    return { mode: 'group', members: new Set(group.members), union: union, ids: new Set(group.sessions || []), unionIds: unionIds };
   }
 
   function setHidden(el, hidden) {
@@ -428,7 +501,9 @@ function createSidebarGroups(options) {
       var cwd = state.cwdById ? (state.cwdById[card.getAttribute('data-conversation-id')] || '') : '';
       // 卡片和所属目录用同一套判据：否则目录留下了、里面的会话却被隐藏，点开是空的
       var path = cwd || spacePath;
-      var keep = !path || sgRowKeeps(path, selection);
+      // 没有工作目录的会话（云端、自动化）也能靠会话成员进入分组，
+      // 因此判据统一交给 sgRowKeeps，不再按「无路径」直接放行。
+      var keep = sgRowKeeps(path, selection, card.getAttribute('data-conversation-id'));
       setHidden(card, !keep);
       if (keep) {
         if (prefix) keepPrefix[prefix] = true;
@@ -615,6 +690,18 @@ function createSidebarGroups(options) {
       html += memberRow(path, editing.members.indexOf(path) >= 0);
     });
     html += '</div>';
+    if (editing.sessions && editing.sessions.length) {
+      var titles = Object.create(null);
+      (state.sessionTitles || []).forEach(function (item) { if (item && item.id) titles[item.id] = item.title; });
+      html += '<div class="wbs-sg-members-head">' + esc(t('已收录会话')) + '（' + editing.sessions.length + '）</div>' +
+        '<div class="wbs-sg-members">';
+      editing.sessions.forEach(function (id) {
+        var title = titles[id] || id;
+        html += '<div class="wbs-sg-session"><span class="wbs-sg-member-path" title="' + escAttr(title) + '">' + esc(title) + '</span>' +
+          groupIconButton('session-remove', '移出分组', 'close') + '</div>';
+      });
+      html += '</div>';
+    }
     body.innerHTML = html;
   }
 
@@ -751,6 +838,45 @@ function createSidebarGroups(options) {
     apply();
   }
 
+  // 会话成员：自动化（签到/保活）产生的会话没有固定工作目录，只能按会话 ID 收录。
+  function removeSessionFromGroup(groupIdValue, sessionId) {
+    var group = state.groups.filter(function (item) { return item.id === groupIdValue; })[0];
+    if (!group || !sessionId) return;
+    group.sessions = (group.sessions || []).filter(function (id) { return id !== sessionId; });
+    writeStore();
+    renderMembers();
+    renderBar();
+    apply();
+  }
+
+  function ensureGroupByName(name) {
+    // 分组名是自动化与分组之间的稳定标识，不能走 i18n，否则英文客户端会建出另一个组。
+    var wanted = String(name || '').trim().slice(0, 24) || '每日签到';
+    var group = state.groups.filter(function (item) { return item.name === wanted; })[0];
+    if (group) {
+      if (!Array.isArray(group.sessions)) group.sessions = [];
+      return group;
+    }
+    group = { id: groupId(), name: wanted, color: '#4f86ff', members: [], sessions: [] };
+    state.groups.push(group);
+    return group;
+  }
+
+  // 供守护进程在会话创建成功后登记归属：window.__wbsSidebarGroups.addSession('每日签到', id)
+  function addSessionToGroup(name, sessionId) {
+    var id = String(sessionId || '').trim();
+    if (!/^[A-Za-z0-9_-]{1,128}$/.test(id)) return { ok: false, error: '会话 ID 无效' };
+    // 先读一次最新存储，避免覆盖其他标签页/窗口刚做的分组改动
+    readStore();
+    var group = ensureGroupByName(name);
+    var added = group.sessions.indexOf(id) < 0;
+    if (added) group.sessions.push(id);
+    writeStore();
+    renderBar();
+    apply();
+    return { ok: true, groupId: group.id, name: group.name, added: added };
+  }
+
   function onModalClick(event) {
     var target = event.target;
     if (target === createEl) { closeCreateGroup(); return; }
@@ -777,6 +903,8 @@ function createSidebarGroups(options) {
     if (hit('data-sg-confirm-delete')) { deleteGroup(editingId); return; }
     if (hit('data-sg-cancel')) { selectEditingGroup(editingId); return; }
     if (hit('data-sg-create')) { createGroup(); return; }
+    var removeSession = hit('data-sg-session-remove');
+    if (removeSession) { removeSessionFromGroup(editingId, removeSession.getAttribute('data-sg-session-remove')); return; }
     if (hit('data-sg-close')) { closeModal(); }
   }
 
@@ -885,6 +1013,9 @@ function createSidebarGroups(options) {
       '.wbs-sg-members{display:flex;flex-direction:column}',
       '.wbs-sg-directory{min-width:0;padding:3px 0}',
       '.wbs-sg-directory+.wbs-sg-directory{border-top:1px solid var(--wb-border-subtle)}',
+      '.wbs-sg-session{display:flex;align-items:center;gap:7px;padding:4px 5px;border-radius:6px;font-size:12px;font-weight:500;color:var(--wb-color-text-primary);min-width:0}',
+      '.wbs-sg-session:hover{background:var(--wb-bg-hover,#f4f4f4)}',
+      '.wbs-sg-session .wbs-sg-member-path{flex:1 1 auto}',
       '.wbs-sg-member{display:flex;align-items:center;gap:7px;padding:4px 5px;border-radius:6px;font-size:12px;font-weight:500;color:var(--wb-color-text-primary);cursor:pointer;min-width:0}',
       '.wbs-sg-member:has(input:checked){background:var(--wb-bg-tertiary)}',
       '.wbs-sg-member:hover{background:var(--wb-bg-hover,#f4f4f4)}',
@@ -907,6 +1038,24 @@ function createSidebarGroups(options) {
 
   function start() {
     readStore();
+    // 供守护进程登记会话归属（签到/保活任务）。重复注入时以最新实例为准。
+    try {
+      window.__wbsSidebarGroups = {
+        version: 1,
+        addSession: function (name, sessionId) { return addSessionToGroup(name, sessionId); },
+        removeSession: function (name, sessionId) {
+          var group = state.groups.filter(function (item) { return item.name === String(name || '').trim(); })[0];
+          if (!group) return { ok: false, error: '分组不存在' };
+          removeSessionFromGroup(group.id, String(sessionId || '').trim());
+          return { ok: true };
+        },
+        list: function () {
+          return state.groups.map(function (item) {
+            return { id: item.id, name: item.name, members: item.members.slice(), sessions: (item.sessions || []).slice() };
+          });
+        },
+      };
+    } catch (e) {}
     injectStyle();
     ensureBar();
     observe();
@@ -970,6 +1119,7 @@ function createSidebarGroups(options) {
 
   function destroy() {
     disposed = true;
+    try { if (window.__wbsSidebarGroups && window.__wbsSidebarGroups.version === 1) delete window.__wbsSidebarGroups; } catch (e) {}
     if (applyTimer) { clearTimeout(applyTimer); applyTimer = null; }
     if (refreshTimer) { clearInterval(refreshTimer); refreshTimer = null; }
     if (mountTimer) { clearInterval(mountTimer); mountTimer = null; }
@@ -1900,6 +2050,7 @@ function findLatestManualAutomationRun(tasks, runs) {
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     collectConversationUsage: collectConversationUsage,
+    remoteUsageState: remoteUsageState,
     conversationUsageHeadline: conversationUsageHeadline,
     conversationMessagesToMarkdown: conversationMessagesToMarkdown,
     createBuildLifecycle: createBuildLifecycle,
@@ -2345,6 +2496,9 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '暂无可选工作目录': 'No working directories available',
     '暂时无法读取会话名称': 'Session names are temporarily unavailable',
     '更多会话': 'More sessions',
+    '已收录会话': 'Sessions collected',
+    '移出分组': 'Remove from group',
+    '每日签到': 'Daily check-in',
     '正在读取工作目录…': 'Loading working directories…',
     '分组颜色': 'Group color',
     '个目录': 'workspaces',
@@ -2594,6 +2748,14 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     "页面就绪后立即检查首页弹窗与运营位，每 300 毫秒补查，持续约 30 秒；重新出现的弹窗继续关闭，快速切换账号时重新检测新页面。": "Check home popups and promotional slots every 300 ms for about 30 seconds. Close any that reappear and restart detection after account switches.",
     "所有账号已按序处理完毕，已恢复开始时的账号": "All accounts have been processed. The starting account has been restored.",
     "存在账号未完成处理，已尝试恢复开始时的账号": "Some accounts could not be processed. An attempt was made to restore the starting account.",
+    "逐账号自动保活": "Keep every account active automatically",
+    "每天 09:00 检查各账号今日是否已活跃，仅对未活跃账号切换并发送一条消息保活；客户端加载或打开面板时补跑当天漏掉的一次。模型自动选择菜单里第一个免费模型，会话统一收进「每日签到」分组，结束后恢复原账号。": "Every day at 09:00 check whether each account is already active, switch only to inactive accounts and send one keep-alive message; a missed run is caught up when the client loads or the panel opens. The first free model in the menu is picked automatically, sessions are collected into the Daily check-in group, and the starting account is restored afterwards.",
+    "默认关闭自动运行，只在你手动运行时执行。打开任务列表的「自动运行」开关后，每天 09:00 检查各账号今日是否已活跃，仅对未活跃账号切换并发送一条消息保活，客户端加载或打开面板时补跑当天漏掉的一次；模型自动选择菜单里第一个免费模型，会话统一收进「每日签到」分组，结束后恢复原账号。": "Auto-run is off by default, so the task runs only when you start it. After you turn on the Auto-run switch in the task list, it checks every account at 09:00 each day, switches only to accounts that have not been active today and sends one keep-alive message, and catches up once when the client loads or the panel opens. The first free model in the menu is picked automatically, sessions are collected into the Daily check-in group, and the starting account is restored afterwards.",
+    "无法读取该账号的今日活跃状态，按未活跃处理": "Could not read today's activity for this account; treating it as inactive.",
+    "该账号保活未完成，已跳过": "Keep-alive did not finish for this account; skipped.",
+    "今日未活跃的账号已逐个保活，已恢复开始时的账号": "Inactive accounts have been kept alive. The starting account has been restored.",
+    "保活过程中存在账号未完成，已尝试恢复开始时的账号": "Some accounts were not kept alive. An attempt was made to restore the starting account.",
+    "分组不存在": "Group not found",
     "循环账号静默签到": "Check in across accounts without switching",
     "使用各账号 token 签到，不切换当前账号；跳过今日已签到账号。每小时、客户端加载和打开面板时检查。": "Check in using each account's token without switching accounts. Skip accounts already checked in today. Check hourly, when the client loads, and when the panel opens.",
     "该账号签到未成功，请检查登录状态或签到活动": "Check-in failed for this account. Check its login status and check-in availability.",
@@ -2603,7 +2765,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     "已关闭首页活动弹窗": "Home activity popup closed.",
     "Token 用量仅统计本机记录，在不同电脑上查看的数据可能不一致。": "Token usage only includes records on this computer. Figures may differ between computers.",
     "会话输入框非空，未覆盖草稿、未发送": "The composer contains a draft. Nothing was overwritten or sent.",
-    '页面就绪': 'Page ready', '删除选中的': 'Delete selected', '删除中…': 'Deleting…', '删除该自动化任务？': 'Delete this automation task?', '删除选中的自动化任务？': 'Delete selected automation tasks?', '删除后无法恢复。': 'This cannot be undone.', '清除': 'Clear', '清除日志': 'Clear logs', '清除运行日志？': 'Clear run logs?', '仅清除已结束的运行记录。': 'Only completed run records will be cleared.', '清除日志失败': 'Failed to clear logs', '任务已启用': 'Task enabled', '任务已停用': 'Task disabled', '发送中': 'Sending',
+    '页面就绪': 'Page ready', '删除选中的': 'Delete selected', '删除中…': 'Deleting…', '删除该自动化任务？': 'Delete this automation task?', '删除选中的自动化任务？': 'Delete selected automation tasks?', '删除后无法恢复。': 'This cannot be undone.', '清除': 'Clear', '清除日志': 'Clear logs', '清除运行日志？': 'Clear run logs?', '仅清除已结束的运行记录。': 'Only completed run records will be cleared.', '清除日志失败': 'Failed to clear logs', '任务已启用': 'Task enabled', '任务已停用': 'Task disabled', '已开启自动运行': 'Auto-run on', '已关闭自动运行': 'Auto-run off', '自动运行': 'Auto-run', '自动运行已关闭': 'Auto-run off', '发送中': 'Sending',
     '鼠标悬浮显示成长计划': 'Show growth plan on hover',
     '成长计划读取中': 'Growth plan is loading', '成长计划暂不可用': 'Growth plan is unavailable',
     'Buddy 今日旅行已完成': 'Buddy finished traveling today', 'Buddy 旅行中': 'Buddy is traveling', 'Buddy 待领取礼物': 'Buddy gift pending', 'Buddy 已归来，待领奖': 'Buddy returned; reward pending', 'Buddy 在家': 'Buddy is home', 'Buddy 尚未解锁': 'Buddy is not unlocked',
@@ -3121,9 +3283,12 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     var defaults = {
       "keep-accounts-active-1-plus-1": {
         "name": [
+          "逐账号自动保活",
           "逐账号例行发送固定提示词消息"
         ],
         "description": [
+          "默认关闭自动运行，只在你手动运行时执行。打开任务列表的「自动运行」开关后，每天 09:00 检查各账号今日是否已活跃，仅对未活跃账号切换并发送一条消息保活，客户端加载或打开面板时补跑当天漏掉的一次；模型自动选择菜单里第一个免费模型，会话统一收进「每日签到」分组，结束后恢复原账号。",
+          "每天 09:00 检查各账号今日是否已活跃，仅对未活跃账号切换并发送一条消息保活；客户端加载或打开面板时补跑当天漏掉的一次。模型自动选择菜单里第一个免费模型，会话统一收进「每日签到」分组，结束后恢复原账号。",
           "依次切换所有账号，使用 Hy4 flash 新建会话发送 1+1=，按会话回执等待回复完成，最后恢复开始时的账号。",
           "依次切换所有账号，使用 Deepseek-V4.1-Flash 新建会话发送 1+1=，按会话回执等待回复完成，最后恢复开始时的账号。",
           "依次切换所有账号，新建会话发送 1+1=，按会话回执等待回复完成，最后恢复开始时的账号。",
@@ -3779,6 +3944,14 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       geoEls: null,
       lastWrite: null,
       lastSig: '',
+      // 客户端 store 的 usage 经 normalizeUsage 归一化后只剩
+      // inputTokens/outputTokens/lastTokens/credit 等字段，缓存命中被丢弃。
+      // 因此按会话 ID 向守护进程补一份 transcript 统计，仅用于回填缓存列。
+      remoteUsage: null,
+      remoteUsageId: '',
+      remoteAt: 0,
+      remotePending: false,
+      remoteDisabled: false,
     };
     var CONVERSATION_USAGE_ENABLED_KEY = 'workdaddy.session.conversationUsageEnabled';
     var conversationUsageEnabled = true;
@@ -4058,6 +4231,38 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       }
       return rows;
     }
+    function applyRemoteUsage(state) {
+      var surface = conversationUsage.surface;
+      var currentId = String((surface && surface.id) || '');
+      return remoteUsageState(state, conversationUsage.remoteUsage, currentId) || state;
+    }
+    // 每会话最多每 20 秒拉一次；400（非 WorkBuddy 客户端）直接停用，不再重试。
+    function requestRemoteUsage() {
+      if (conversationUsage.remoteDisabled) return;
+      var surface = conversationUsage.surface;
+      var id = String((surface && surface.id) || '');
+      if (!id) return;
+      if (conversationUsage.remotePending) return;
+      if (conversationUsage.remoteUsageId === id && Date.now() - conversationUsage.remoteAt < 20000) return;
+      conversationUsage.remotePending = true;
+      api('/api/usage/detail?days=90&session=' + encodeURIComponent(id)).then(function (payload) {
+        conversationUsage.remotePending = false;
+        var stats = (payload && payload.stats) || {};
+        if (!stats.totals || !(Number(stats.totals.calls) > 0)) return;
+        conversationUsage.remoteUsage = { id: id, totals: stats.totals, byModel: stats.byModel || [] };
+        conversationUsage.remoteUsageId = id;
+        conversationUsage.remoteAt = Date.now();
+        var state = conversationUsage.state;
+        if (state) renderConversationUsage(applyRemoteUsage(state));
+      }).catch(function (error) {
+        conversationUsage.remotePending = false;
+        conversationUsage.remoteAt = Date.now();
+        // 非 WorkBuddy 客户端由接口返回 400，属预期能力缺失，停止重试。
+        if (error && error.payload && /不支持/.test(String(error.payload.error || ''))) {
+          conversationUsage.remoteDisabled = true;
+        }
+      });
+    }
     function renderConversationUsage(state) {
       conversationUsage.state = state || null;
       var summary = conversationUsage.summary;
@@ -4086,7 +4291,12 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       if (total) {
         var hitCopy = '';
         if (state && state.cacheKnown !== false && state.inputTokens > 0) {
-          hitCopy = '  ·  命中 ' + (Math.round((state.cacheRead / state.inputTokens) * 1000) / 10) + '%';
+          // 命中率优先用 transcript 侧的 cacheRead/input 计算，避免与 store 的
+          // 输入口径（仅已完成轮次）混算产生偏差。
+          var rate = typeof state.cacheHitRate === 'number' && isFinite(state.cacheHitRate)
+            ? state.cacheHitRate
+            : Math.round((state.cacheRead / state.inputTokens) * 1000) / 10;
+          hitCopy = '  ·  命中 ' + rate + '%';
         }
         total.textContent = '总计  ' + formatUsageTokens(state && state.tokens) + ' Token' + hitCopy +
           '  ·  ' + formatUsageCredit(state && state.credit, state && state.creditKnown !== false) + ' 积分';
@@ -4180,7 +4390,10 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       var sig = usageSignature(messages);
       if (sig === conversationUsage.lastSig) return;
       conversationUsage.lastSig = sig;
-      renderConversationUsage(collectConversationUsage(messages));
+      renderConversationUsage(applyRemoteUsage(collectConversationUsage(messages)));
+      // store 只覆盖可见消息且不带缓存字段，补拉一次 transcript 统计覆盖整段会话；
+      // 内部有 20 秒节流，失败会在下一次签名变化时自愈。
+      requestRemoteUsage();
     }
     function bindUsageController(controller) {
       if (conversationUsage.controller === controller) {
@@ -9977,6 +10190,15 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         if (!names.length) names.push('手动触发');
         return names.map(function (name) { return '<span class="wbs-auto-trigger-chip">' + esc(name) + '</span>'; }).join('');
       }
+      // 是否绑定了自动触发（事件或非手动定时）。「自动运行」开关只对这类任务显示：
+      // 关闭后任务照旧可手动运行，因此不能再用 manualRunnable 判断开关显隐。
+      function taskAutoBound(task) {
+        var trigger = task && task.trigger || {};
+        var types = Array.isArray(trigger.types) ? trigger.types : [trigger.type];
+        var eventBound = types.some(function (type) { return type && type !== 'manual'; });
+        var schedule = task && task.schedule;
+        return eventBound || !!(schedule && schedule.type && schedule.type !== 'manual');
+      }
       function taskStatusLabel(task, run, stopping) {
         if (task.compatible === false) return '任务不兼容';
         if (stopping) return '正在停止…';
@@ -9985,6 +10207,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           var label = phases[run.phase] || '执行中';
           return label + (run.sync ? ' ' + run.sync.processed + '/' + run.sync.total : '');
         }
+        if (!task.enabled && taskAutoBound(task)) return '自动运行已关闭';
         if (!task.enabled && !task.manualRunnable) return '已停用';
         var events = task.trigger && (Array.isArray(task.trigger.types) ? task.trigger.types : [task.trigger.type]) || [];
         if (task.schedule && task.schedule.type === 'once' && new Date(task.schedule.at).getTime() + 60000 <= Date.now() && !events.some(function (type) { return type && type !== 'manual'; })) return '定时已结束';
@@ -10029,13 +10252,13 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           var stopping = running && run && !!(run.stopRequested || automationState.stopping[run.id]); // 已点停止、等待 daemon 确认结束
           var active = running || stopping;
           var check = automationState.batchMode ? '<label class="wbs-auto-check"><input type="checkbox" data-auto-select="' + escAttr(task.id) + '"' + (automationState.selected[task.id] ? ' checked' : '') + '><span></span></label>' : '';
-          var stateClass = active ? 'running' : !task.enabled && !task.manualRunnable ? 'off' : 'idle';
+          var stateClass = active ? 'running' : !task.enabled ? 'off' : 'idle';
           var action = running ? '<button type="button" class="wbs-auto-icon is-running' + (stopping ? ' is-stopping' : '') + '" data-auto-stop="' + escAttr(run.id) + '" title="' + (stopping ? '正在停止…' : '停止本次执行') + '" aria-label="' + (stopping ? '正在停止…' : '停止本次执行') + '" aria-busy="true"' + (stopping ? ' disabled' : '') + '>' + (stopping ? AUTO_STOPPING_SVG : AUTO_STOP_SVG) + '</button>'
             : task.manualRunnable ? '<button type="button" class="wbs-auto-icon" data-auto-run="' + escAttr(task.id) + '" title="立即运行" aria-label="立即运行">' + MODEL_ENABLE_SVG + '</button>' : '';
           var update = typeof updateForTask === 'function' ? updateForTask(task) : null;
           row.innerHTML = '<div class="wbs-auto-row-head">' + check + '<div class="wbs-auto-name"' + (wbsBuiltinAutomationText(task, 'name') ? '' : ' data-wbs-i18n-skip="1"') + ' title="' + escAttr(task.name) + '">' + esc(task.name) + (update ? '<span class="wbs-auto-update-badge">有新版</span>' : '') + '</div>' +
             '<button type="button" class="wbs-auto-review" data-auto-review="' + escAttr(task.id) + '" title="安全评估"' + (automationState.reviewingId ? ' disabled' : '') + '>' + (automationState.reviewingId === task.id ? '评估中…' : '安全评估') + '</button>' +
-            '<label class="wbs-switch wbs-auto-enabled" title="' + (task.manualRunnable ? '手动任务无需自动触发' : '启用自动触发') + '"' + (task.manualRunnable || task.compatible === false ? ' hidden' : '') + '><input type="checkbox" data-auto-enabled="' + escAttr(task.id) + '" aria-label="启用自动触发"' + (task.enabled ? ' checked' : '') + '><span class="wbs-switch-slider"></span></label></div>' +
+            '<label class="wbs-switch wbs-auto-enabled" title="' + (taskAutoBound(task) ? '自动运行' : '手动任务无需自动触发') + '"' + (taskAutoBound(task) && task.compatible !== false ? '' : ' hidden') + '><input type="checkbox" data-auto-enabled="' + escAttr(task.id) + '" aria-label="自动运行"' + (task.enabled ? ' checked' : '') + '><span class="wbs-switch-slider"></span></label></div>' +
             (task.description ? '<div class="wbs-auto-description"' + (wbsBuiltinAutomationText(task, 'description') ? '' : ' data-wbs-i18n-skip="1"') + ' title="' + escAttr(task.description) + '">' + esc(task.description) + '</div>' : '') +
             '<div class="wbs-auto-row-foot"><div class="wbs-auto-details"><div class="wbs-auto-triggers" aria-label="触发方式">' + triggerBadgesHtml(task) + '</div><div class="wbs-auto-state-line"><span class="wbs-auto-state ' + stateClass + '">' + esc(taskStatusLabel(task, run, stopping)) + '</span>' +
             (lastRunLabel(run) ? '<span class="wbs-auto-last-run' + (run.status === 'failed' ? ' failed' : '') + '">' + esc(lastRunLabel(run)) + '</span>' : '') + '</div></div><div class="wbs-auto-actions">' + action +
@@ -10478,7 +10701,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         var next = !!e.target.checked;
         e.target.disabled = true;
         api('/api/automations/bulk', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ids: [enabledId], action: next ? 'enable' : 'disable' }) })
-          .then(function () { toast(next ? '任务已启用' : '任务已停用', false, root); return load(); })
+          .then(function () { toast(next ? '已开启自动运行' : '已关闭自动运行', false, root); return load(); })
           .catch(function (err) { e.target.checked = !next; toast(err.message || '设置失败', true, root); })
           .finally(function () { e.target.disabled = false; });
       });

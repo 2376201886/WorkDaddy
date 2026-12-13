@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
 
-const { collectConversationUsage, conversationMessagesToMarkdown, conversationUsageHeadline } = require('../scripts/inject.js');
+const { collectConversationUsage, conversationMessagesToMarkdown, conversationUsageHeadline, remoteUsageState } = require('../scripts/inject.js');
 
 test('conversation usage hides the total prefix until a completed call exists', () => {
   assert.deepEqual(conversationUsageHeadline(null), { prefix: '共', message: '读取中…' });
@@ -136,4 +136,73 @@ test('credit model breakdown follows the selected account filter', () => {
   const end = source.indexOf("creditBody.innerHTML =", start);
   assert.ok(start >= 0 && end > start);
   assert.match(source.slice(start, end), /if \(ids\.indexOf\(item\.uid\) < 0\) return;/);
+});
+
+test('conversation usage reports cache unknown when the client store drops cache fields', () => {
+  // 客户端 normalizeUsage 只保留 inputTokens/outputTokens/lastTokens/credit，
+  // 缓存命中在进入 store 前就丢了，浮层因此只能标记为未知。
+  const result = collectConversationUsage([
+    { id: 'a-1', complete: true, usage: { inputTokens: 1000, outputTokens: 20, credit: 0.5 }, extra: { modelId: 'deepseek-v4.1-flash', isRequestTerminal: true } },
+  ]);
+  assert.equal(result.cacheKnown, false);
+  assert.equal(result.cacheRead, 0);
+  assert.equal(result.models[0].cacheKnown, false);
+});
+
+test('conversation usage still reads cache fields when a client version provides them', () => {
+  const result = collectConversationUsage([
+    { id: 'a-1', complete: true, usage: { inputTokens: 1000, outputTokens: 20, cacheReadTokens: 900, credit: 0.5 }, extra: { modelId: 'm', isRequestTerminal: true } },
+  ]);
+  assert.equal(result.cacheKnown, true);
+  assert.equal(result.cacheRead, 900);
+  assert.equal(result.models[0].cacheRead, 900);
+});
+
+test('remote usage state replaces store numbers for the same session only', () => {
+  const store = {
+    cacheKnown: false, calls: 2, inputTokens: 1000, outputTokens: 20, tokens: 1020,
+    credit: 1.2, creditKnown: true, cacheRead: 0, records: [],
+    models: [{ modelId: 'DeepSeek-V4.1-Flash', modelName: 'DeepSeek-V4.1-Flash', calls: 2, inputTokens: 1000, outputTokens: 20, tokens: 1020, credit: 1.2, creditKnown: true, cacheRead: 0, cacheKnown: false }],
+  };
+  const remote = {
+    id: 'session-1',
+    totals: { calls: 604, input: 115678819, output: 276368, cacheRead: 113992704, hitRate: 98.54, credit: 234.57 },
+    byModel: [{ model: 'deepseek-v4.1-flash', calls: 604, input: 115678819, output: 276368, cacheRead: 113992704, credit: 234.57 }],
+  };
+
+  const next = remoteUsageState(store, remote, 'session-1');
+  assert.equal(next.calls, 604);
+  assert.equal(next.tokens, 115955187);
+  assert.equal(next.cacheRead, 113992704);
+  assert.equal(next.cacheHitRate, 98.54);
+  assert.equal(next.credit, 234.57);
+  // 模型标识大小写不同也要能对上，显示名沿用 store。
+  assert.equal(next.models[0].modelName, 'DeepSeek-V4.1-Flash');
+  assert.equal(next.models[0].cacheRead, 113992704);
+  // 输入/输出必须与缓存同源，避免出现「输入 1.1M、缓存 124M」这种错位。
+  assert.equal(next.models[0].inputTokens, 115678819);
+
+  assert.equal(remoteUsageState(store, remote, 'session-2'), null, '会话切换时不套用上一个会话的统计');
+  assert.equal(remoteUsageState(store, { ...remote, byModel: [] }, 'session-1'), null, '没有模型明细时不接管');
+  assert.equal(remoteUsageState(store, { ...remote, totals: { ...remote.totals, calls: 0 } }, 'session-1'), null, '没有调用时不接管');
+  assert.equal(remoteUsageState(store, { ...remote, totals: { ...remote.totals, input: 0 } }, 'session-1'), null, '没有输入时不接管');
+});
+
+test('remote usage state keeps store credit when the transcript has none', () => {
+  const store = { credit: 3.5, creditKnown: true, models: [{ modelId: 'm', modelName: 'M' }] };
+  const remote = {
+    id: 's', totals: { calls: 3, input: 100, output: 10, cacheRead: 50, hitRate: 50, credit: 0 },
+    byModel: [{ model: 'm', calls: 3, input: 100, output: 10, cacheRead: 50, credit: 0 }],
+  };
+  assert.equal(remoteUsageState(store, remote, 's').credit, 3.5);
+});
+
+test('conversation usage overlay backfills cache from the transcript endpoint', () => {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'inject.js'), 'utf8');
+  assert.match(source, /api\('\/api\/usage\/detail\?days=90&session=' \+ encodeURIComponent\(id\)\)/);
+  assert.match(source, /function requestRemoteUsage\(\)[\s\S]{0,400}conversationUsage\.remotePending/);
+  assert.match(source, /renderConversationUsage\(applyRemoteUsage\(collectConversationUsage\(messages\)\)\)/);
+  assert.match(source, /var rate = typeof state\.cacheHitRate === 'number'/);
+  // 非 WorkBuddy 客户端返回 400「不支持」，标记停用，避免每轮重试。
+  assert.match(source, /\/不支持\/\.test\(String\(error\.payload\.error \|\| ''\)\)/);
 });
