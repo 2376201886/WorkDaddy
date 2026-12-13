@@ -110,6 +110,64 @@ function collectConversationUsage(messages) {
   };
 }
 
+// 客户端 store 的 usage 会先经客户端的 normalizeUsage 归一化，只保留
+// inputTokens/outputTokens/lastTokens/maxAllowedSize/credit 等字段，缓存命中
+// （cache_read_input_tokens）在这一步就被丢弃，因此浮层从 store 永远读不到缓存。
+// 此外 store 只覆盖已在界面上完成的消息，与整段会话的模型调用数不同源。
+// remoteUsageState 因此用守护进程的 transcript 统计（/api/usage/detail）整块
+// 接管输入/输出/缓存/积分，保证四列同源；返回 null 表示无可用远端数据，
+// 调用方保留 store 的近似值。
+function remoteUsageState(state, remote, currentId) {
+  if (!remote || !remote.totals) return null;
+  if (currentId && remote.id !== currentId) return null;
+  var totals = remote.totals;
+  var calls = Number(totals.calls) || 0;
+  var input = Number(totals.input) || 0;
+  var output = Number(totals.output) || 0;
+  if (!calls || !(input > 0)) return null;
+  function modelKey(value) { return String(value || '').trim().toLowerCase(); }
+  // 模型显示名沿用 store 里的写法；transcript 只存模型 id。
+  var names = {};
+  (Array.isArray(state && state.models) ? state.models : []).forEach(function (model) {
+    if (model && model.modelId) names[modelKey(model.modelId)] = model.modelName;
+  });
+  var models = (Array.isArray(remote.byModel) ? remote.byModel : []).map(function (row) {
+    var id = String((row && row.model) || '');
+    var rowInput = Number(row && row.input) || 0;
+    var rowOutput = Number(row && row.output) || 0;
+    return {
+      modelId: id,
+      modelName: names[modelKey(id)] || id || '未知模型',
+      calls: Number(row && row.calls) || 0,
+      inputTokens: rowInput,
+      outputTokens: rowOutput,
+      tokens: rowInput + rowOutput,
+      credit: Number(row && row.credit) || 0,
+      creditKnown: true,
+      cacheRead: Number(row && row.cacheRead) || 0,
+      cacheKnown: true,
+    };
+  }).sort(function (a, b) { return b.tokens - a.tokens; });
+  if (!models.length) return null;
+  // 积分以 transcript 汇总为准；取不到时保留 store 已有的值，避免显示成 0。
+  var credit = Number(totals.credit);
+  if (!(credit > 0) && state && Number(state.credit) > 0) credit = Number(state.credit);
+  return {
+    records: (state && state.records) || [],
+    models: models,
+    calls: calls,
+    inputTokens: input,
+    outputTokens: output,
+    tokens: input + output,
+    credit: credit > 0 ? credit : 0,
+    creditKnown: true,
+    cacheRead: Number(totals.cacheRead) || 0,
+    cacheKnown: true,
+    cacheHitRate: Number(totals.hitRate) || 0,
+    source: 'transcript',
+  };
+}
+
 function conversationUsageHeadline(state) {
   if (!state) return { prefix: '共', message: '读取中…' };
   if (!(Number(state.calls) > 0)) return { prefix: '', message: '等待会话完成' };
@@ -1992,6 +2050,7 @@ function findLatestManualAutomationRun(tasks, runs) {
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     collectConversationUsage: collectConversationUsage,
+    remoteUsageState: remoteUsageState,
     conversationUsageHeadline: conversationUsageHeadline,
     conversationMessagesToMarkdown: conversationMessagesToMarkdown,
     createBuildLifecycle: createBuildLifecycle,
@@ -3885,6 +3944,14 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       geoEls: null,
       lastWrite: null,
       lastSig: '',
+      // 客户端 store 的 usage 经 normalizeUsage 归一化后只剩
+      // inputTokens/outputTokens/lastTokens/credit 等字段，缓存命中被丢弃。
+      // 因此按会话 ID 向守护进程补一份 transcript 统计，仅用于回填缓存列。
+      remoteUsage: null,
+      remoteUsageId: '',
+      remoteAt: 0,
+      remotePending: false,
+      remoteDisabled: false,
     };
     var CONVERSATION_USAGE_ENABLED_KEY = 'workdaddy.session.conversationUsageEnabled';
     var conversationUsageEnabled = true;
@@ -4164,6 +4231,38 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       }
       return rows;
     }
+    function applyRemoteUsage(state) {
+      var surface = conversationUsage.surface;
+      var currentId = String((surface && surface.id) || '');
+      return remoteUsageState(state, conversationUsage.remoteUsage, currentId) || state;
+    }
+    // 每会话最多每 20 秒拉一次；400（非 WorkBuddy 客户端）直接停用，不再重试。
+    function requestRemoteUsage() {
+      if (conversationUsage.remoteDisabled) return;
+      var surface = conversationUsage.surface;
+      var id = String((surface && surface.id) || '');
+      if (!id) return;
+      if (conversationUsage.remotePending) return;
+      if (conversationUsage.remoteUsageId === id && Date.now() - conversationUsage.remoteAt < 20000) return;
+      conversationUsage.remotePending = true;
+      api('/api/usage/detail?days=90&session=' + encodeURIComponent(id)).then(function (payload) {
+        conversationUsage.remotePending = false;
+        var stats = (payload && payload.stats) || {};
+        if (!stats.totals || !(Number(stats.totals.calls) > 0)) return;
+        conversationUsage.remoteUsage = { id: id, totals: stats.totals, byModel: stats.byModel || [] };
+        conversationUsage.remoteUsageId = id;
+        conversationUsage.remoteAt = Date.now();
+        var state = conversationUsage.state;
+        if (state) renderConversationUsage(applyRemoteUsage(state));
+      }).catch(function (error) {
+        conversationUsage.remotePending = false;
+        conversationUsage.remoteAt = Date.now();
+        // 非 WorkBuddy 客户端由接口返回 400，属预期能力缺失，停止重试。
+        if (error && error.payload && /不支持/.test(String(error.payload.error || ''))) {
+          conversationUsage.remoteDisabled = true;
+        }
+      });
+    }
     function renderConversationUsage(state) {
       conversationUsage.state = state || null;
       var summary = conversationUsage.summary;
@@ -4192,7 +4291,12 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       if (total) {
         var hitCopy = '';
         if (state && state.cacheKnown !== false && state.inputTokens > 0) {
-          hitCopy = '  ·  命中 ' + (Math.round((state.cacheRead / state.inputTokens) * 1000) / 10) + '%';
+          // 命中率优先用 transcript 侧的 cacheRead/input 计算，避免与 store 的
+          // 输入口径（仅已完成轮次）混算产生偏差。
+          var rate = typeof state.cacheHitRate === 'number' && isFinite(state.cacheHitRate)
+            ? state.cacheHitRate
+            : Math.round((state.cacheRead / state.inputTokens) * 1000) / 10;
+          hitCopy = '  ·  命中 ' + rate + '%';
         }
         total.textContent = '总计  ' + formatUsageTokens(state && state.tokens) + ' Token' + hitCopy +
           '  ·  ' + formatUsageCredit(state && state.credit, state && state.creditKnown !== false) + ' 积分';
@@ -4286,7 +4390,10 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       var sig = usageSignature(messages);
       if (sig === conversationUsage.lastSig) return;
       conversationUsage.lastSig = sig;
-      renderConversationUsage(collectConversationUsage(messages));
+      renderConversationUsage(applyRemoteUsage(collectConversationUsage(messages)));
+      // store 只覆盖可见消息且不带缓存字段，补拉一次 transcript 统计覆盖整段会话；
+      // 内部有 20 秒节流，失败会在下一次签名变化时自愈。
+      requestRemoteUsage();
     }
     function bindUsageController(controller) {
       if (conversationUsage.controller === controller) {

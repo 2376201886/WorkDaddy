@@ -586,9 +586,12 @@ const primaryAccountStore = createPrimaryAccountStore(DATA_DIR, (uid) => fs.exis
 // 1.6.0：自动化任务改为「是否自动运行」模式——任务列表的开关从「启用/停用」变为「自动运行」，
 //        关闭后只停止自动触发、保留手动运行；内置逐账号保活任务默认不自动运行，
 //        升级时按预设采用新的默认开关状态，定时与事件定义保留。
+// 1.6.1：会话用量浮层的缓存列改为读取 transcript 统计——客户端 normalizeUsage 会丢弃
+//        cache_read_input_tokens，store 永远读不到缓存；同时 store 只覆盖可见消息，
+//        与整段会话调用数不一致，故远端数据到达后整块接管输入/输出/缓存/积分。
 // SemVer 2.0.0：PATCH 只放修复；兼容新增功能用 MINOR（1.3.0 起按此执行）。
-const DAEMON_VERSION = '1.6.0';
-const DAEMON_BUILD_ID = 'release-1.6.0-auto-run-switch';
+const DAEMON_VERSION = '1.6.1';
+const DAEMON_BUILD_ID = 'release-1.6.1-cache-backfill';
 configureAutomationRuntime({version: DAEMON_VERSION, profileId: PROFILE.id, platform: process.platform});
 const automationDiscovery = createAutomationDiscovery({
   // Public source metadata is shared; compatibility and installed tasks stay profile-specific.
