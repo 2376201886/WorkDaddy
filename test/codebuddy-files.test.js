@@ -167,7 +167,7 @@ test('usage collection reads account history trees including deleted or unregist
     usage:{inputTokens:10,outputTokens:2},
   }]}));
   const options=files.tokenOptions();
-  assert.deepEqual(options.files.map(file=>path.relative(root,file)).sort(),[
+  assert.deepEqual(options.extraFiles.map(file=>path.relative(root,file)).sort(),[
     path.join('user-a','CodeBuddyIDE','user-a','history',path.basename(base),'source','index.json'),
     path.join('user-b','CodeBuddyIDE','user-b','history',crypto.createHash('md5').update(path.normalize(cwd)).digest('hex'),'gone','index.json'),
   ]);
@@ -183,13 +183,13 @@ test('usage collection reads account history trees including deleted or unregist
 // 否则刚刚结束的会话在点击刷新后仍然看不到。
 test('history index is reused inside the window and re-walked on refresh',async t=>{
   const {root,files}=fixture(t);
-  assert.equal(files.tokenOptions({refresh:true}).files.length,1);
+  assert.equal(files.tokenOptions({refresh:true}).extraFiles.length,1);
   const late=path.join(root,'user-b','CodeBuddyIDE','user-b','history',crypto.createHash('md5').update('/fixture').digest('hex'),'late');
   fs.mkdirSync(path.join(late,'messages'),{recursive:true});
   fs.writeFileSync(path.join(late,'index.json'),JSON.stringify({messages:[],requests:[]}));
-  assert.equal(files.tokenOptions().files.length,1,'the cached index must be reused inside the window');
-  assert.equal(files.tokenOptions({refresh:true}).files.length,2,'refresh must re-walk the history tree');
-  assert.equal(files.tokenOptions().files.length,2,'the refreshed index becomes the cached one');
+  assert.equal(files.tokenOptions().extraFiles.length,1,'the cached index must be reused inside the window');
+  assert.equal(files.tokenOptions({refresh:true}).extraFiles.length,2,'refresh must re-walk the history tree');
+  assert.equal(files.tokenOptions().extraFiles.length,2,'the refreshed index becomes the cached one');
 });
 
 test('token history excludes owners belonging to the other CodeBuddy profile',async t=>{
@@ -198,9 +198,9 @@ test('token history excludes owners belonging to the other CodeBuddy profile',as
   fs.mkdirSync(foreign,{recursive:true});
   fs.writeFileSync(path.join(foreign,'index.json'),JSON.stringify({messages:[],requests:[]}));
   const all=files.tokenOptions({refresh:true});
-  assert.equal(all.files.length,2);
+  assert.equal(all.extraFiles.length,2);
   const filtered=files.tokenOptions({excludeOwners:['user-b']});
-  assert.equal(filtered.files.length,1);
+  assert.equal(filtered.extraFiles.length,1);
   assert.equal(filtered.sessionAccounts.foreign,undefined);
   assert.equal(filtered.sourceSession(path.join(foreign,'index.json')),'');
 });

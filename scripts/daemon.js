@@ -589,9 +589,12 @@ const primaryAccountStore = createPrimaryAccountStore(DATA_DIR, (uid) => fs.exis
 // 1.6.1：会话用量浮层的缓存列改为读取 transcript 统计——客户端 normalizeUsage 会丢弃
 //        cache_read_input_tokens，store 永远读不到缓存；同时 store 只覆盖可见消息，
 //        与整段会话调用数不一致，故远端数据到达后整块接管输入/输出/缓存/积分。
+// 1.6.2：CodeBuddy 5.x 的 Token 统计改扫 <dataRoot>/projects/*.jsonl（issue #13）——
+//        旧 history 树改为 extraFiles 附加来源，不再用 files 数组短路默认扫描；
+//        原生会话归属取自 codebuddy.db 的 conversations 表。
 // SemVer 2.0.0：PATCH 只放修复；兼容新增功能用 MINOR（1.3.0 起按此执行）。
-const DAEMON_VERSION = '1.6.1';
-const DAEMON_BUILD_ID = 'release-1.6.1-cache-backfill';
+const DAEMON_VERSION = '1.6.2';
+const DAEMON_BUILD_ID = 'release-1.6.2-codebuddy-native-tokens';
 configureAutomationRuntime({version: DAEMON_VERSION, profileId: PROFILE.id, platform: process.platform});
 const automationDiscovery = createAutomationDiscovery({
   // Public source metadata is shared; compatibility and installed tasks stay profile-specific.
@@ -11927,7 +11930,10 @@ function handleApi(req, res) {
     // CodeDaddy history trees name their own owner, so its usage no longer
     // depends on the live session registry: conversations deleted in the client
     // keep their files, and history without a session record must not blank out
-    // a day. Other clients keep resolving owners through the sessions table.
+    // a day. 5.x keeps usage in <dataRoot>/projects/*.jsonl instead, which the
+    // token scan walks by default; tokenOptions() only contributes that legacy
+    // tree as extra sources plus the owner map from codebuddy.db. Other clients
+    // keep resolving owners through the sessions table.
     const historyOptions = codeBuddyFiles ? codeBuddyFiles.tokenOptions({
       refresh: url.searchParams.get('refresh') === '1',
       excludeOwners: codeBuddyForeignOwnerIds(),

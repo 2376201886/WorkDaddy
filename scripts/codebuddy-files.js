@@ -310,9 +310,30 @@ function createCodeBuddyFiles({root, sync, nativeRoot: nativeDataRoot = '', reso
         }
       }
     }
-    const value = {files,source:'local-codebuddy-requests',sessionAccounts:accounts,
-      sourceSession:file=>owners.get(file) || '',
-      readRecords:text=>{const index=parseIndex(text);return Array.isArray(index.requests)?index.requests:[];}};
+    // 5.x 的原生转录在 <nativeRoot>/projects/<workspace>/<id>.jsonl，位置就在
+    // dataRoot 之内，交给 token-stats 默认的 walkJsonl 扫描即可；这里只把旧
+    // history 树作为额外来源传出去（extraFiles）。若仍返回 files 数组，默认扫描
+    // 会被整个替换掉，5.x 路径永远统计不到（issue #13）。
+    const excludedSessions=new Set();
+    try {
+      const {listConversationOwners}=require('./codebuddy-session-store.js');
+      const nativeOwners=listConversationOwners(nativeDataRoot?path.join(nativeDataRoot,'codebuddy.db'):'');
+      for(const [id,uid] of Object.entries(nativeOwners)) {
+        if(!validId(id)||!validId(uid))continue;
+        // 两个 profile 共用同一数据根，兄弟 profile 的账号既不能计入归属，
+        // 其原生转录也不能计入统计（旧树靠目录排除，这里靠会话 ID 排除）。
+        if(excludedOwners.has(uid)){excludedSessions.add(id);continue;}
+        accounts[id]=uid;
+      }
+    } catch(_) { /* 原生库缺失或不可读时只保留旧树的归属 */ }
+    const value = {extraFiles:files,source:'local-codebuddy-requests',sessionAccounts:accounts,
+      skipFile:excludedSessions.size?file=>excludedSessions.has(path.basename(String(file||''),'.jsonl')):null,
+      // 旧树的归属写在目录名里；原生转录的归属靠文件名（<会话 ID>.jsonl）反查。
+      sourceSession:file=>owners.get(file) || (/\.jsonl$/i.test(String(file||'')) ? path.basename(String(file),'.jsonl') : ''),
+      // 两种来源格式不同：旧树是单个 index.json，原生转录是逐行 JSONL。
+      readRecords:(text,file)=>/\.jsonl$/i.test(String(file||''))
+        ? String(text).split(/\r?\n/)
+        : (()=>{const index=parseIndex(text);return Array.isArray(index.requests)?index.requests:[];})()};
     tokenIndex = {at:Date.now(),excludedKey,value};
     return value;
   }

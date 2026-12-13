@@ -111,6 +111,29 @@ function walkJsonl(root, maxFiles = 5000) {
   return out;
 }
 
+// 默认扫描 root/projects 下的原生 JSONL。旧版 CodeBuddy 的请求日志在扩展
+// history 树里，位置在 dataRoot 之外，walkJsonl 覆盖不到；extraFiles 让这类
+// 「额外来源」并入同一次扫描，而不再用一个 files 数组把默认扫描整个替换掉
+// （那会让 5.x 的原生 JSONL 永远不参与统计）。
+function scanFileList(root, options = {}) {
+  // skipFile 让调用方按会话归属排除文件（CN 与国际版 CodeBuddy 共用同一数据根，
+  // 旧 history 树按 owner 目录排除，原生转录只能按文件粒度排除）。
+  const skip = typeof options.skipFile === 'function' ? options.skipFile : null;
+  const keep = (file) => !skip || !skip(file);
+  const base = (Array.isArray(options.files) ? options.files : walkJsonl(root, options.maxFiles || 5000)).filter(keep);
+  const extra = (Array.isArray(options.extraFiles) ? options.extraFiles : []).filter(keep);
+  if (!extra.length) return base;
+  const seen = new Set(base.map((file) => path.resolve(file)));
+  const merged = base.slice();
+  for (const file of extra) {
+    const key = path.resolve(file);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    merged.push(file);
+  }
+  return merged;
+}
+
 function dayString(timestamp) {
   const date = new Date(timestamp);
   return Number.isFinite(date.getTime()) ? date.toISOString().slice(0, 10) : null;
@@ -160,7 +183,7 @@ function parseRecords(root, options = {}) {
   const now = Number(options.now) || Date.now();
   const lowerBound = Number.isFinite(options.lowerBound) ? options.lowerBound : now - MAX_CACHE_DAYS * DAY_MS;
   const upperBound = Number.isFinite(options.upperBound) ? options.upperBound : now + 60 * 1000;
-  const files = Array.isArray(options.files) ? options.files : walkJsonl(root, options.maxFiles || 5000);
+  const files = scanFileList(root, options);
   const records = [];
   let parseErrors = 0;
   let parsedLines = 0;
@@ -178,7 +201,13 @@ function parseRecords(root, options = {}) {
     try { text = fs.readFileSync(file, 'utf8'); } catch (_) { continue; }
     const occurrences = new Map();
     let lines;
-    try { lines = options.readRecords ? options.readRecords(text).map(record => JSON.stringify(record)) : text.split(/\r?\n/); }
+    // readRecords 需要按文件类型分派：旧树是单个 index.json（对象），
+    // 5.x 原生转录是逐行 JSONL。允许返回字符串或对象，便于混合来源共存。
+    try {
+      lines = typeof options.readRecords === 'function'
+        ? options.readRecords(text, file).map(record => (typeof record === 'string' ? record : JSON.stringify(record)))
+        : text.split(/\r?\n/);
+    }
     catch (_) { parseErrors++; parseErrorFiles.add(relative); continue; }
     for (const line of lines) {
       if (!line.trim()) continue;
@@ -439,7 +468,7 @@ function scanTokenStatsCached(root, options = {}) {
   const file = cacheFile(root, options);
   const cache = readCache(file);
   const hadValidCache = usableCache(cache, now);
-  const currentFiles = Array.isArray(options.files) ? options.files : walkJsonl(root, options.maxFiles || 5000);
+  const currentFiles = scanFileList(root, options);
   const todayFiles = {};
   // A scan that reuses every cached file changes nothing on disk, so rewriting
   // the (often multi-megabyte) cache only costs time. Skip it then: the cutoff
@@ -495,4 +524,4 @@ function scanTokenStats(root, options = {}) {
   return { ...stats, files: parsed.files, parsedLines: parsed.parsedLines, parseErrors: parsed.parseErrors };
 }
 
-module.exports = { tokenStatsCacheReady, scanTokenStats, scanTokenStatsCached, findUsage, walkJsonl, dateBounds };
+module.exports = { tokenStatsCacheReady, scanTokenStats, scanTokenStatsCached, findUsage, walkJsonl, scanFileList, dateBounds };
