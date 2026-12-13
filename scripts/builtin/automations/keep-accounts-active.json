@@ -1,15 +1,18 @@
 {
   "schemaVersion": 3,
   "id": "keep-accounts-active-1-plus-1",
-  "revision": 4,
+  "revision": 6,
+  "applyEnabledOnUpgrade": true,
+  "applyEnabledSinceRevision": 5,
   "upgradeFromContentHashes": [
     "5da6eef70860f1d0893ab7490e92d16efcda607eaf34597fbd26f20c8bac7693",
     "202140a6fadb7facb4e707fe7a435660d860b2b778f6ac897a17c535a08e96f5",
-    "6e85fb61ac121472947a305d3fc51b6af232a484def5e0a9cf64a7b8d28929c9"
+    "6e85fb61ac121472947a305d3fc51b6af232a484def5e0a9cf64a7b8d28929c9",
+    "0f3ec99d53078c4b0a2bcc0bc800d2a5da59657c2d706274b6addd53bdbf4b58"
   ],
   "name": "逐账号自动保活",
-  "description": "每天 09:00 检查各账号今日是否已活跃，仅对未活跃账号切换并发送一条消息保活；客户端加载或打开面板时补跑当天漏掉的一次。模型自动选择菜单里第一个免费模型，会话统一收进「每日签到」分组，结束后恢复原账号。",
-  "enabled": true,
+  "description": "默认关闭自动运行，只在你手动运行时执行。打开任务列表的「自动运行」开关后，每天 09:00 检查各账号今日是否已活跃，仅对未活跃账号切换并发送一条消息保活，客户端加载或打开面板时补跑当天漏掉的一次；模型自动选择菜单里第一个免费模型，会话统一收进「每日签到」分组，结束后恢复原账号。",
+  "enabled": false,
   "trigger": {
     "type": "clientLoaded",
     "types": [

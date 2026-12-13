@@ -2691,6 +2691,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     "存在账号未完成处理，已尝试恢复开始时的账号": "Some accounts could not be processed. An attempt was made to restore the starting account.",
     "逐账号自动保活": "Keep every account active automatically",
     "每天 09:00 检查各账号今日是否已活跃，仅对未活跃账号切换并发送一条消息保活；客户端加载或打开面板时补跑当天漏掉的一次。模型自动选择菜单里第一个免费模型，会话统一收进「每日签到」分组，结束后恢复原账号。": "Every day at 09:00 check whether each account is already active, switch only to inactive accounts and send one keep-alive message; a missed run is caught up when the client loads or the panel opens. The first free model in the menu is picked automatically, sessions are collected into the Daily check-in group, and the starting account is restored afterwards.",
+    "默认关闭自动运行，只在你手动运行时执行。打开任务列表的「自动运行」开关后，每天 09:00 检查各账号今日是否已活跃，仅对未活跃账号切换并发送一条消息保活，客户端加载或打开面板时补跑当天漏掉的一次；模型自动选择菜单里第一个免费模型，会话统一收进「每日签到」分组，结束后恢复原账号。": "Auto-run is off by default, so the task runs only when you start it. After you turn on the Auto-run switch in the task list, it checks every account at 09:00 each day, switches only to accounts that have not been active today and sends one keep-alive message, and catches up once when the client loads or the panel opens. The first free model in the menu is picked automatically, sessions are collected into the Daily check-in group, and the starting account is restored afterwards.",
     "无法读取该账号的今日活跃状态，按未活跃处理": "Could not read today's activity for this account; treating it as inactive.",
     "该账号保活未完成，已跳过": "Keep-alive did not finish for this account; skipped.",
     "今日未活跃的账号已逐个保活，已恢复开始时的账号": "Inactive accounts have been kept alive. The starting account has been restored.",
@@ -2705,7 +2706,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     "已关闭首页活动弹窗": "Home activity popup closed.",
     "Token 用量仅统计本机记录，在不同电脑上查看的数据可能不一致。": "Token usage only includes records on this computer. Figures may differ between computers.",
     "会话输入框非空，未覆盖草稿、未发送": "The composer contains a draft. Nothing was overwritten or sent.",
-    '页面就绪': 'Page ready', '删除选中的': 'Delete selected', '删除中…': 'Deleting…', '删除该自动化任务？': 'Delete this automation task?', '删除选中的自动化任务？': 'Delete selected automation tasks?', '删除后无法恢复。': 'This cannot be undone.', '清除': 'Clear', '清除日志': 'Clear logs', '清除运行日志？': 'Clear run logs?', '仅清除已结束的运行记录。': 'Only completed run records will be cleared.', '清除日志失败': 'Failed to clear logs', '任务已启用': 'Task enabled', '任务已停用': 'Task disabled', '发送中': 'Sending',
+    '页面就绪': 'Page ready', '删除选中的': 'Delete selected', '删除中…': 'Deleting…', '删除该自动化任务？': 'Delete this automation task?', '删除选中的自动化任务？': 'Delete selected automation tasks?', '删除后无法恢复。': 'This cannot be undone.', '清除': 'Clear', '清除日志': 'Clear logs', '清除运行日志？': 'Clear run logs?', '仅清除已结束的运行记录。': 'Only completed run records will be cleared.', '清除日志失败': 'Failed to clear logs', '任务已启用': 'Task enabled', '任务已停用': 'Task disabled', '已开启自动运行': 'Auto-run on', '已关闭自动运行': 'Auto-run off', '自动运行': 'Auto-run', '自动运行已关闭': 'Auto-run off', '发送中': 'Sending',
     '鼠标悬浮显示成长计划': 'Show growth plan on hover',
     '成长计划读取中': 'Growth plan is loading', '成长计划暂不可用': 'Growth plan is unavailable',
     'Buddy 今日旅行已完成': 'Buddy finished traveling today', 'Buddy 旅行中': 'Buddy is traveling', 'Buddy 待领取礼物': 'Buddy gift pending', 'Buddy 已归来，待领奖': 'Buddy returned; reward pending', 'Buddy 在家': 'Buddy is home', 'Buddy 尚未解锁': 'Buddy is not unlocked',
@@ -3223,9 +3224,12 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     var defaults = {
       "keep-accounts-active-1-plus-1": {
         "name": [
+          "逐账号自动保活",
           "逐账号例行发送固定提示词消息"
         ],
         "description": [
+          "默认关闭自动运行，只在你手动运行时执行。打开任务列表的「自动运行」开关后，每天 09:00 检查各账号今日是否已活跃，仅对未活跃账号切换并发送一条消息保活，客户端加载或打开面板时补跑当天漏掉的一次；模型自动选择菜单里第一个免费模型，会话统一收进「每日签到」分组，结束后恢复原账号。",
+          "每天 09:00 检查各账号今日是否已活跃，仅对未活跃账号切换并发送一条消息保活；客户端加载或打开面板时补跑当天漏掉的一次。模型自动选择菜单里第一个免费模型，会话统一收进「每日签到」分组，结束后恢复原账号。",
           "依次切换所有账号，使用 Hy4 flash 新建会话发送 1+1=，按会话回执等待回复完成，最后恢复开始时的账号。",
           "依次切换所有账号，使用 Deepseek-V4.1-Flash 新建会话发送 1+1=，按会话回执等待回复完成，最后恢复开始时的账号。",
           "依次切换所有账号，新建会话发送 1+1=，按会话回执等待回复完成，最后恢复开始时的账号。",
@@ -10079,6 +10083,15 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         if (!names.length) names.push('手动触发');
         return names.map(function (name) { return '<span class="wbs-auto-trigger-chip">' + esc(name) + '</span>'; }).join('');
       }
+      // 是否绑定了自动触发（事件或非手动定时）。「自动运行」开关只对这类任务显示：
+      // 关闭后任务照旧可手动运行，因此不能再用 manualRunnable 判断开关显隐。
+      function taskAutoBound(task) {
+        var trigger = task && task.trigger || {};
+        var types = Array.isArray(trigger.types) ? trigger.types : [trigger.type];
+        var eventBound = types.some(function (type) { return type && type !== 'manual'; });
+        var schedule = task && task.schedule;
+        return eventBound || !!(schedule && schedule.type && schedule.type !== 'manual');
+      }
       function taskStatusLabel(task, run, stopping) {
         if (task.compatible === false) return '任务不兼容';
         if (stopping) return '正在停止…';
@@ -10087,6 +10100,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           var label = phases[run.phase] || '执行中';
           return label + (run.sync ? ' ' + run.sync.processed + '/' + run.sync.total : '');
         }
+        if (!task.enabled && taskAutoBound(task)) return '自动运行已关闭';
         if (!task.enabled && !task.manualRunnable) return '已停用';
         var events = task.trigger && (Array.isArray(task.trigger.types) ? task.trigger.types : [task.trigger.type]) || [];
         if (task.schedule && task.schedule.type === 'once' && new Date(task.schedule.at).getTime() + 60000 <= Date.now() && !events.some(function (type) { return type && type !== 'manual'; })) return '定时已结束';
@@ -10131,13 +10145,13 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           var stopping = running && run && !!(run.stopRequested || automationState.stopping[run.id]); // 已点停止、等待 daemon 确认结束
           var active = running || stopping;
           var check = automationState.batchMode ? '<label class="wbs-auto-check"><input type="checkbox" data-auto-select="' + escAttr(task.id) + '"' + (automationState.selected[task.id] ? ' checked' : '') + '><span></span></label>' : '';
-          var stateClass = active ? 'running' : !task.enabled && !task.manualRunnable ? 'off' : 'idle';
+          var stateClass = active ? 'running' : !task.enabled ? 'off' : 'idle';
           var action = running ? '<button type="button" class="wbs-auto-icon is-running' + (stopping ? ' is-stopping' : '') + '" data-auto-stop="' + escAttr(run.id) + '" title="' + (stopping ? '正在停止…' : '停止本次执行') + '" aria-label="' + (stopping ? '正在停止…' : '停止本次执行') + '" aria-busy="true"' + (stopping ? ' disabled' : '') + '>' + (stopping ? AUTO_STOPPING_SVG : AUTO_STOP_SVG) + '</button>'
             : task.manualRunnable ? '<button type="button" class="wbs-auto-icon" data-auto-run="' + escAttr(task.id) + '" title="立即运行" aria-label="立即运行">' + MODEL_ENABLE_SVG + '</button>' : '';
           var update = typeof updateForTask === 'function' ? updateForTask(task) : null;
           row.innerHTML = '<div class="wbs-auto-row-head">' + check + '<div class="wbs-auto-name"' + (wbsBuiltinAutomationText(task, 'name') ? '' : ' data-wbs-i18n-skip="1"') + ' title="' + escAttr(task.name) + '">' + esc(task.name) + (update ? '<span class="wbs-auto-update-badge">有新版</span>' : '') + '</div>' +
             '<button type="button" class="wbs-auto-review" data-auto-review="' + escAttr(task.id) + '" title="安全评估"' + (automationState.reviewingId ? ' disabled' : '') + '>' + (automationState.reviewingId === task.id ? '评估中…' : '安全评估') + '</button>' +
-            '<label class="wbs-switch wbs-auto-enabled" title="' + (task.manualRunnable ? '手动任务无需自动触发' : '启用自动触发') + '"' + (task.manualRunnable || task.compatible === false ? ' hidden' : '') + '><input type="checkbox" data-auto-enabled="' + escAttr(task.id) + '" aria-label="启用自动触发"' + (task.enabled ? ' checked' : '') + '><span class="wbs-switch-slider"></span></label></div>' +
+            '<label class="wbs-switch wbs-auto-enabled" title="' + (taskAutoBound(task) ? '自动运行' : '手动任务无需自动触发') + '"' + (taskAutoBound(task) && task.compatible !== false ? '' : ' hidden') + '><input type="checkbox" data-auto-enabled="' + escAttr(task.id) + '" aria-label="自动运行"' + (task.enabled ? ' checked' : '') + '><span class="wbs-switch-slider"></span></label></div>' +
             (task.description ? '<div class="wbs-auto-description"' + (wbsBuiltinAutomationText(task, 'description') ? '' : ' data-wbs-i18n-skip="1"') + ' title="' + escAttr(task.description) + '">' + esc(task.description) + '</div>' : '') +
             '<div class="wbs-auto-row-foot"><div class="wbs-auto-details"><div class="wbs-auto-triggers" aria-label="触发方式">' + triggerBadgesHtml(task) + '</div><div class="wbs-auto-state-line"><span class="wbs-auto-state ' + stateClass + '">' + esc(taskStatusLabel(task, run, stopping)) + '</span>' +
             (lastRunLabel(run) ? '<span class="wbs-auto-last-run' + (run.status === 'failed' ? ' failed' : '') + '">' + esc(lastRunLabel(run)) + '</span>' : '') + '</div></div><div class="wbs-auto-actions">' + action +
@@ -10580,7 +10594,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         var next = !!e.target.checked;
         e.target.disabled = true;
         api('/api/automations/bulk', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ids: [enabledId], action: next ? 'enable' : 'disable' }) })
-          .then(function () { toast(next ? '任务已启用' : '任务已停用', false, root); return load(); })
+          .then(function () { toast(next ? '已开启自动运行' : '已关闭自动运行', false, root); return load(); })
           .catch(function (err) { e.target.checked = !next; toast(err.message || '设置失败', true, root); })
           .finally(function () { e.target.disabled = false; });
       });

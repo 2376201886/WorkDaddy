@@ -583,9 +583,12 @@ const primaryAccountStore = createPrimaryAccountStore(DATA_DIR, (uid) => fs.exis
 // 1.5.4：签到保活增强——会话模型自动挑选菜单里第一个免费模型（auto:free，不写死模型 ID），
 //         签到会话按会话 ID 归入「每日签到」分组，逐账号每日 09:00 自动保活
 //         （今日已活跃账号不切换、不发送）。
+// 1.6.0：自动化任务改为「是否自动运行」模式——任务列表的开关从「启用/停用」变为「自动运行」，
+//        关闭后只停止自动触发、保留手动运行；内置逐账号保活任务默认不自动运行，
+//        升级时按预设采用新的默认开关状态，定时与事件定义保留。
 // SemVer 2.0.0：PATCH 只放修复；兼容新增功能用 MINOR（1.3.0 起按此执行）。
-const DAEMON_VERSION = '1.5.4';
-const DAEMON_BUILD_ID = 'release-1.5.4-free-model-checkin';
+const DAEMON_VERSION = '1.6.0';
+const DAEMON_BUILD_ID = 'release-1.6.0-auto-run-switch';
 configureAutomationRuntime({version: DAEMON_VERSION, profileId: PROFILE.id, platform: process.platform});
 const automationDiscovery = createAutomationDiscovery({
   // Public source metadata is shared; compatibility and installed tasks stay profile-specific.

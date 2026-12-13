@@ -162,11 +162,21 @@ function normalizeTrigger(input) {
 
 
 // Legacy single triggers remain valid; a types array explicitly selects multiple events.
+// 任务是否绑定了自动触发（事件或非手动定时）。「自动运行」开关只对这类任务有意义。
+function hasAutoTrigger(task) {
+  const trigger = task && task.trigger ? task.trigger : {};
+  const types = Array.isArray(trigger.types) ? trigger.types : [trigger.type || 'manual'];
+  if (types.some((type) => type && type !== 'manual')) return true;
+  const schedule = task && task.schedule;
+  return !!(schedule && schedule.type && schedule.type !== 'manual');
+}
+
 function canManuallyRunTask(task) {
   if (!isTaskCompatible(task)) return false;
-  const trigger = task.trigger || {};
-  const types = Array.isArray(trigger.types) ? trigger.types : [trigger.type || 'manual'];
-  return !types.some((type) => type && type !== 'manual') && !(task.schedule && task.schedule.type !== 'manual');
+  // 关闭「自动运行」只停止自动触发，手动运行始终保留；
+  // 开启状态下的自动任务仍不提供立即运行，避免与定时/事件重复触发。
+  if (task.enabled === false) return true;
+  return !hasAutoTrigger(task);
 }
 
 function taskMatchesEvent(task, type, detail = {}) {
@@ -290,6 +300,9 @@ function builtinContentHash(task) {
 
 function installBuiltinTask(dataDir, file, profile) {
   const preset = JSON.parse(fs.readFileSync(file, 'utf8'));
+  // 预设可声明「升级时以预设的开关状态为准」：用于把默认自动运行的任务改成默认关闭，
+  // 避免老版本装上后仍保持自动运行。未声明时保持用户当前选择。
+  const applyEnabledOnUpgrade = preset.applyEnabledOnUpgrade === true;
   // Reuse the shipped task while keeping authenticated requests on the
   // selected client's official origin. Imported/user-edited tasks are untouched.
   if (profile && profile.kind === 'codebuddy') {
@@ -331,6 +344,9 @@ function installBuiltinTask(dataDir, file, profile) {
 
   const previousRevision = previous === true ? 1 : Number(previous.revision) || 1;
   if (revision <= previousRevision) return { status: 'skipped', revision };
+  // 开关状态只在迁移窗口内按预设重置一次：之后用户自己的选择优先。
+  const sinceRevision = Number.isInteger(preset.applyEnabledSinceRevision) ? preset.applyEnabledSinceRevision : null;
+  const applyEnabledNow = applyEnabledOnUpgrade && (sinceRevision === null || previousRevision < sinceRevision);
   const installedHash = builtinContentHash(tasks[index]);
   const knownHistoricalHashes = Array.isArray(task.upgradeFromContentHashes) ? task.upgradeFromContentHashes : [];
   const expectedHash = previous && typeof previous === 'object' ? String(previous.contentHash || '') : '';
@@ -342,11 +358,16 @@ function installBuiltinTask(dataDir, file, profile) {
     return { status: 'skipped', revision };
   }
 
+  // 预设声明 applyEnabledOnUpgrade 时采用预设的开关状态；若落盘的触发/定时已被改成纯手动
+  //（例如曾为测试清空自动触发），一并补回预设定义——否则「自动运行」开关没有可控制的触发，
+  // UI 会因任务不带自动触发而隐藏开关。用户自定义过的自动触发与定时保持不变。
+  const installedTask = tasks[index];
+  const restoreAutoBinding = applyEnabledOnUpgrade && hasAutoTrigger(task) && !hasAutoTrigger(installedTask);
   const upgraded = {
     ...task,
-    enabled: tasks[index].enabled !== false,
-    trigger: tasks[index].trigger || task.trigger,
-    schedule: tasks[index].schedule || task.schedule,
+    enabled: applyEnabledNow ? task.enabled !== false : installedTask.enabled !== false,
+    trigger: restoreAutoBinding || !installedTask.trigger ? task.trigger : installedTask.trigger,
+    schedule: restoreAutoBinding || !installedTask.schedule ? task.schedule : installedTask.schedule,
     updatedAt: Date.now(),
   };
   const next = tasks.slice();
@@ -593,7 +614,7 @@ function capabilityText(language = 'zh') {
     '任务字段：schemaVersion 支持 1、2、3，新任务使用 3；id 在全部任务中唯一；name 必填；description 可空；enabled 控制生命周期触发；V2 concurrency.policy 支持 skip；variables 是任务初始变量；steps 是主步骤；onSuccess/onFailure 分别在成功/失败后执行。',
     '约束：最多 200 个任务；每组最多 200 个步骤；最多嵌套 12 层；单次重复最多 100 次；重试最多 10 次；单次等待最多 300 秒。任务中不要保存 Token、Cookie 或密码。',
     '触发器：manual 仅手动运行；pageReady 在首次打开、导航完成或账号切换后的页面刷新完成后运行。pageReady 默认同一次页面导航只触发一次；pageLoaded 同样覆盖页面加载（包括切换刷新）；accountSwitched 仅账号切换；clientLoaded 仅 daemon 连接已加载客户端时触发（兼容名，不建议新任务使用）。组合事件同一导航只执行一次。',
-    '组合触发：trigger.types:["clientLoaded","panelOpened"] 可多选，存在时替代 trigger.type；空数组仅手动。schedule:{type:"interval",minutes:60} 每小时触发（1–10080 分钟）；也支持 {type:"daily",time:"09:00"}、{type:"weekly",days:[1,2,3,4,5],time:"09:00"}（0=周日）、{type:"monthly",day:15,time:"09:00"}、{type:"once",at:"2026-12-01T09:00"}。均为电脑本地时区，每月不存在的日期跳过，指定时间任务不会重复，可与事件组合；enabled:false 停止所有自动触发。自动任务不提供立即运行；需要测试时在编辑器清空自动触发条件并关闭定时，再手动运行。运行中的同一任务不会重入，错过的定时不会补跑。POST /api/automations/events {type:"panelOpened"} 在面板从关闭变为打开时调用，需标准本地 API 认证。',
+    '组合触发：trigger.types:["clientLoaded","panelOpened"] 可多选，存在时替代 trigger.type；空数组仅手动。schedule:{type:"interval",minutes:60} 每小时触发（1–10080 分钟）；也支持 {type:"daily",time:"09:00"}、{type:"weekly",days:[1,2,3,4,5],time:"09:00"}（0=周日）、{type:"monthly",day:15,time:"09:00"}、{type:"once",at:"2026-12-01T09:00"}。均为电脑本地时区，每月不存在的日期跳过，指定时间任务不会重复，可与事件组合；enabled 即任务列表的「自动运行」开关：enabled:false 关闭自动触发但保留手动运行，enabled:true 时带自动触发的任务不提供立即运行，避免重复触发，需要测试时先关闭「自动运行」。运行中的同一任务不会重入，错过的定时不会补跑。POST /api/automations/events {type:"panelOpened"} 在面板从关闭变为打开时调用，需标准本地 API 认证。',
     '签到：account.checkin 使用循环账号的 token，先检查本地今日已验证记录，成功则跳过（包括 token 刷新）；失败返回 ok:false，单账号异常可用 logic.catch 捕获。无需 switch:true。',
     '通用步骤字段：op 必填；saveAs 可把该步骤返回值保存到 {{vars.<name>}}；每个步骤的返回值也会覆盖 {{step.*}}。嵌套步骤仍按顺序执行。',
     '模板变量：V2 提供 {{runtime.time.iso}}、{{runtime.time.epochMs}}、{{runtime.time.localDate}}、{{runtime.run.id}}、{{runtime.trigger.type}}；并兼容 {{now}}、{{event.type}}、{{account.uid}}、{{vars.name}}、{{response.json}}、{{step.*}}。对象与数组递归展开模板；完整字符串模板保留原始数值/对象/数组类型，混合文本模板会转成字符串。',
@@ -619,7 +640,7 @@ function capabilityText(language = 'zh') {
     'Task fields: schemaVersion 1, 2 and 3 are supported; new tasks use 3. id is unique; name is required; description may be empty; enabled controls lifecycle triggers; V2 concurrency.policy supports skip; variables contains initial values; steps is the main sequence; onSuccess/onFailure run after success/failure.',
     'Limits: 200 tasks; 200 steps per group; nesting depth 12; 100 repeat iterations; 10 retry attempts; 300 seconds per wait. Never store tokens, cookies, or passwords in a task.',
     'Triggers: manual only runs on demand; pageReady runs after initial load, navigation, or the page refresh following an account switch. pageReady runs once per navigation by default; pageLoaded includes all page loads; accountSwitched only matches switches; clientLoaded is a legacy connection-only trigger. Combined events run once per navigation.',
-    'Combined triggers: trigger.types:["clientLoaded","panelOpened"] overrides trigger.type. Empty types means manual only. schedule:{type:"interval",minutes:60} adds an interval of 1–10080 minutes. Also supported: {type:"daily",time:"09:00"}, {type:"weekly",days:[1,2,3,4,5],time:"09:00"} (0=Sunday), {type:"monthly",day:15,time:"09:00"}, {type:"once",at:"2026-12-01T09:00"}. All use local computer time; nonexistent month dates and missed slots are skipped, and calendar slots are not repeated after restart. Only tasks without automatic triggers or a schedule can run manually. Disabled tasks do not auto-run; running tasks skip overlapping triggers. POST /api/automations/events {type:"panelOpened"} requires local API authentication. account.checkin uses the context account token and skips all requests for a confirmed daily check-in; use logic.catch to handle individual account errors.',
+    'Combined triggers: trigger.types:["clientLoaded","panelOpened"] overrides trigger.type. Empty types means manual only. schedule:{type:"interval",minutes:60} adds an interval of 1–10080 minutes. Also supported: {type:"daily",time:"09:00"}, {type:"weekly",days:[1,2,3,4,5],time:"09:00"} (0=Sunday), {type:"monthly",day:15,time:"09:00"}, {type:"once",at:"2026-12-01T09:00"}. All use local computer time; nonexistent month dates and missed slots are skipped, and calendar slots are not repeated after restart. enabled is the task list "auto-run" switch: enabled:false stops automatic triggers but keeps manual runs available; while auto-run is on, tasks with automatic triggers do not offer "Run now" so they cannot double-fire, turn auto-run off first when testing. Running tasks skip overlapping triggers. POST /api/automations/events {type:"panelOpened"} requires local API authentication. account.checkin uses the context account token and skips all requests for a confirmed daily check-in; use logic.catch to handle individual account errors.',
     'Common step fields: op is required; saveAs stores the returned value at {{vars.<name>}}; each result also replaces {{step.*}}. Nested steps execute sequentially.',
     'Template values: V2 provides {{runtime.time.iso}}, {{runtime.time.epochMs}}, {{runtime.time.localDate}}, {{runtime.run.id}}, and {{runtime.trigger.type}}; {{now}}, {{event.type}}, {{account.uid}}, {{vars.name}}, {{response.json}}, and {{step.*}} remain compatible. Objects and arrays recursively resolve templates.',
     'Condition operators: equals, notEquals, contains, matches, truthy, falsy, gt, gte, lt, lte. matches treats right as a regular-expression string.',
@@ -1078,6 +1099,7 @@ module.exports = {
   isTaskCompatible,
   configureAutomationRuntime,
   canManuallyRunTask,
+  hasAutoTrigger,
   taskMatchesEvent,
   createScheduleTicker,
   validateSchedule,
