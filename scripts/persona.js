@@ -257,16 +257,36 @@ function configurePersona(options) {
 function syncSharedPersonaForSwitch(options) {
   const settings = readPersonaSettings(options.backupRoot);
   if (settings.mode !== 'shared') return { skipped: true };
+  const targetUid = String(options.targetUid);
+  // Enterprise identities never own a directory WorkDaddy may project into.
+  if (scopedAccount(options.accounts, targetUid)) return { skipped: true };
+  if (!options.accounts.some(a => String(a.uid) === targetUid)) throw new Error('目标账号不存在');
+  const trackedUid = String(settings.activeUid || '');
   // The login page has no auth uid. Resume from the last shared projection so
   // edits made before logout survive, without adopting another logged-in user.
-  const sourceUid = options.sourceUid || settings.activeUid;
-  if (scopedAccount(options.accounts, sourceUid) || scopedAccount(options.accounts, options.targetUid)) return { skipped: true };
-  if (sourceUid === options.targetUid) return { skipped: true };
-  if (settings.activeUid !== sourceUid) throw new Error('当前账号已变化，请在账号设置中重新选择共享来源');
-  if (!options.accounts.some(a => String(a.uid) === options.targetUid)) throw new Error('目标账号不存在');
-  const sourceDir = personaDir(options.dataRoot, sourceUid);
-  const files = snapshot(sourceDir);
-  return applySharedPersona({ ...options, sourceDir }, files, { ...settings, activeUid: options.targetUid });
+  const sourceUid = String(options.sourceUid || trackedUid || '');
+  // The tracked projection may only be captured while the account it belongs to
+  // is actually signed in. An enterprise hop (those accounts never hold a
+  // shared projection) or a login performed outside WorkDaddy's switch path
+  // leaves activeUid on an older projection; earlier code aborted every later
+  // personal switch, so resume from the tracked projection instead.
+  if (sourceUid && sourceUid === trackedUid && !scopedAccount(options.accounts, sourceUid)) {
+    if (sourceUid === targetUid) return { skipped: true };
+    const sourceDir = personaDir(options.dataRoot, sourceUid);
+    return applySharedPersona({ ...options, sourceDir }, snapshot(sourceDir), { ...settings, activeUid: targetUid });
+  }
+  const resumeUid = scopedAccount(options.accounts, trackedUid) ? '' : trackedUid;
+  if (resumeUid === targetUid) return { skipped: true };
+  let sourceDir = resumeUid ? personaDir(options.dataRoot, resumeUid) : sharedPersonaDir(options.backupRoot);
+  let files = snapshot(sourceDir);
+  if (!usableSource(files)) {
+    sourceDir = sharedPersonaDir(options.backupRoot);
+    files = snapshot(sourceDir);
+    // Without any trustworthy shared copy the switch must still succeed: leave
+    // the target projection untouched until a source is selected again.
+    if (!usableSource(files)) return { skipped: true, reason: 'source-changed' };
+  }
+  return { ...applySharedPersona({ ...options, sourceDir }, files, { ...settings, activeUid: targetUid }), resumed: true };
 }
 function copyPersona(options) {
   if (options.confirmed !== true) throw new Error('请先确认复制个性化设置');

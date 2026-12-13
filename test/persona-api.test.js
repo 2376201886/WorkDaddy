@@ -131,7 +131,7 @@ for (const profile of ['workbuddy-cn', 'workbuddy-ai']) {
   });
 }
 
-test('login-page auth failure rolls shared persona back; a different logged-in account remains guarded', async t => {
+test('login-page auth failure rolls shared persona back; an outside login resumes the tracked copy', async t => {
   const h = harness(t);
   const options = { dataRoot: h.dataRoot, backupRoot: h.context.DATA_DIR, accounts: [{ uid: 'a' }, { uid: 'b' }], currentUid: 'b' };
   persona.configurePersona({ ...options, mode: 'shared', sourceUid: 'legacy', revision: persona.listPersonaSources(options).find(s => s.uid === 'legacy').revision });
@@ -143,6 +143,32 @@ test('login-page auth failure rolls shared persona back; a different logged-in a
   await assert.rejects(context.switchAccountForProfile('a'), /auth failed/);
   assert.equal(fs.existsSync(path.join(h.dataRoot, 'user-a-personal')), false);
   assert.equal(persona.readPersonaSettings(options.backupRoot).activeUid, 'b');
+  // A personal account signed in outside WorkDaddy must not permanently block
+  // every later switch: resume the tracked projection instead of throwing.
   context.currentAccount = () => ({ uid: 'a' });
-  await assert.rejects(context.switchAccountForProfile('b'), /当前账号已变化/);
+  await assert.rejects(context.switchAccountForProfile('b'), /auth failed/);
+  assert.equal(persona.readPersonaSettings(options.backupRoot).activeUid, 'b');
+});
+test('personal accounts still switch after an enterprise hop', async t => {
+  const h = harness(t);
+  const accounts = [{ uid: 'a' }, { uid: 'b' }, { uid: 'c' },
+    { uid: 'e', rawUid: 'raw-e', type: 'enterprise', enterpriseId: 'ent' }];
+  const options = { dataRoot: h.dataRoot, backupRoot: h.context.DATA_DIR, accounts, currentUid: 'a' };
+  persona.configurePersona({ ...options, mode: 'shared', sourceUid: 'legacy',
+    revision: persona.listPersonaSources(options).find(s => s.uid === 'legacy').revision });
+  let current = { uid: 'a' };
+  const switches = [];
+  const context = vm.createContext({ ...h.context, codeBuddyNative: null, currentAccount: () => current,
+    listAccounts: () => accounts,
+    switchTo: async (_, uid) => { switches.push(uid); current = { uid }; return current; },
+  });
+  const seam = daemon.slice(daemon.indexOf('async function switchAccountForProfile(uid)'), daemon.indexOf('\nfunction scheduleBackup('));
+  vm.runInContext(seam, context);
+  assert.equal((await context.switchAccountForProfile('e')).uid, 'e');
+  assert.equal(persona.readPersonaSettings(options.backupRoot).activeUid, 'a');
+  assert.equal((await context.switchAccountForProfile('b')).uid, 'b');
+  assert.equal((await context.switchAccountForProfile('c')).uid, 'c');
+  assert.deepEqual(switches, ['e', 'b', 'c']);
+  assert.equal(persona.readPersonaSettings(options.backupRoot).activeUid, 'c');
+  assert.equal(fs.readFileSync(path.join(h.dataRoot, 'user-c-personal/USER.md'), 'utf8'), 'fixture USER.md');
 });

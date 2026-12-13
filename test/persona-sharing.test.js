@@ -106,17 +106,47 @@ test('independent mode leaves other account untouched; re-enabling asks for a fr
   assert.equal(fs.readFileSync(f.file('b','USER.md'),'utf8'),'bUSER.md');
   assert.throws(()=>p.configurePersona({...f.options,mode:'shared'}),/来源/);
 });
-test('stale selection, unknown account, external login and symlinks fail before replacement', t => {
+test('stale selection, unknown account and symlinks fail before replacement; outside logins resume the tracked copy', t => {
   const f=fixture(t); const revision=p.listPersonaSources(f.options)[0].revision;
   f.write('a','USER.md','changed');
   assert.throws(()=>p.configurePersona({...f.options,mode:'shared',sourceUid:'a',revision}),/变化/);
   assert.throws(()=>p.configurePersona({...f.options,mode:'shared',sourceUid:'unknown'}),/来源/);
   f.enable();
-  assert.throws(()=>p.syncSharedPersonaForSwitch({...f.options,sourceUid:'b',targetUid:'a'}),/账号已变化/);
+  // A login performed outside WorkDaddy leaves activeUid on the last projection;
+  // returning to that account is a no-op and must not block the switch.
+  assert.equal(p.syncSharedPersonaForSwitch({...f.options,sourceUid:'b',targetUid:'a'}).skipped,true);
   const before=fs.readFileSync(f.file('b','USER.md'),'utf8');
   fs.symlinkSync(f.file('a','USER.md'),f.file('b','MEMORY.md'));
   assert.throws(()=>p.syncSharedPersonaForSwitch({...f.options,sourceUid:'a',targetUid:'b'}),/符号链接/);
   assert.equal(fs.readFileSync(f.file('b','USER.md'),'utf8'),before);
+});
+test('enterprise hops and outside logins resume the tracked projection instead of blocking personal switches', t => {
+  const f=fixture(t);
+  const enterpriseUid=require('../scripts/account-identity').accountIdentity({uid:'a',enterpriseId:'company'});
+  f.options.accounts.push({uid:enterpriseUid,rawUid:'a',type:'enterprise',enterpriseId:'company'},{uid:'c'});
+  f.enable();
+  f.write('a','USER.md','shared edit');
+  assert.equal(p.syncSharedPersonaForSwitch({...f.options,sourceUid:'a',targetUid:enterpriseUid}).skipped,true);
+  assert.equal(p.readPersonaSettings(f.options.backupRoot).activeUid,'a');
+  assert.equal(fs.existsSync(p.personaDir(f.options.dataRoot,enterpriseUid)),false);
+  p.syncSharedPersonaForSwitch({...f.options,sourceUid:enterpriseUid,targetUid:'b'});
+  assert.equal(fs.readFileSync(f.file('b','USER.md'),'utf8'),'shared edit');
+  assert.equal(p.readPersonaSettings(f.options.backupRoot).activeUid,'b');
+  // A personal account signed in outside WorkDaddy resumes the last projection.
+  p.syncSharedPersonaForSwitch({...f.options,sourceUid:'a',targetUid:'c'});
+  assert.equal(fs.readFileSync(f.file('c','USER.md'),'utf8'),'shared edit');
+  assert.equal(p.readPersonaSettings(f.options.backupRoot).activeUid,'c');
+});
+test('an unusable shared copy skips persona sync without blocking the switch', t => {
+  const f=fixture(t); f.enable();
+  f.options.accounts.push({uid:'c'});
+  fs.unlinkSync(f.file('a','USER.md'));
+  fs.unlinkSync(path.join(p.sharedPersonaDir(f.options.backupRoot),'USER.md'));
+  const result=p.syncSharedPersonaForSwitch({...f.options,sourceUid:'b',targetUid:'c'});
+  assert.equal(result.skipped,true);
+  assert.equal(result.reason,'source-changed');
+  assert.equal(fs.existsSync(f.file('c','USER.md')),false);
+  assert.equal(p.readPersonaSettings(f.options.backupRoot).activeUid,'a');
 });
 test('failed transaction restores canonical, target and settings; switch failure can undo prepared sharing', t => {
   const f=fixture(t); f.enable(); f.write('a','USER.md','new');

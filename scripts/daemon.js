@@ -589,9 +589,12 @@ const primaryAccountStore = createPrimaryAccountStore(DATA_DIR, (uid) => fs.exis
 //        cache_read_input_tokens，且 store 只覆盖可见消息，故远端数据到达后整块接管。
 //        CodeBuddy 5.x 的 Token 统计改扫 <dataRoot>/projects/*.jsonl（issue #13），
 //        旧 history 树改为 extraFiles 附加来源，归属取自 codebuddy.db 的 conversations 表。
+// 1.6.1：修复共享个性化下切过企业账号后，「当前账号已变化」永久拦住个人账号切换：
+//        企业身份不持有共享投影，改用上次投影/共享副本继续同步，不再中止切号；
+//        没有任何可用共享副本时只跳过本次个性化同步并留日志。
 // SemVer 2.0.0：PATCH 只放修复；兼容新增功能用 MINOR（1.3.0 起按此执行）。
-const DAEMON_VERSION = '1.6.0';
-const DAEMON_BUILD_ID = 'release-1.6.0-auto-run-checkin';
+const DAEMON_VERSION = '1.6.1';
+const DAEMON_BUILD_ID = 'release-1.6.1-shared-persona-resume';
 configureAutomationRuntime({version: DAEMON_VERSION, profileId: PROFILE.id, platform: process.platform});
 const automationDiscovery = createAutomationDiscovery({
   // Public source metadata is shared; compatibility and installed tasks stay profile-specific.
@@ -2035,6 +2038,8 @@ async function switchAccountForProfile(uid) {
   if (!codeBuddyNative) {
     const sharing = PROFILE.kind === 'workbuddy' ? syncSharedPersonaForSwitch({ dataRoot: PROFILE.dataRoot,
       backupRoot: DATA_DIR, accounts: listAccounts(DATA_DIR), sourceUid: String((currentAccount() || {}).uid || ''), targetUid: String(uid) }) : null;
+    if (sharing && sharing.resumed) log('[switch] 共享个性化来源已变化，已按上次共享副本继续同步');
+    if (sharing && sharing.reason === 'source-changed') log('[switch] 共享个性化没有可用来源，本次切换跳过个性化同步');
     try { return await switchTo(DATA_DIR, uid, log); }
     catch (error) { if (sharing && sharing.rollback) sharing.rollback(); throw error; }
   }
