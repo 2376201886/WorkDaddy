@@ -108,6 +108,14 @@ The queue item's 暂存提示词 tag is rendered by `syncQueueTags` (in `scripts
 - Windows launcher injection must tolerate a renderer that is slower than the CDP port: retry transient `/api/inject` failures, reuse the daemon's in-flight manual injection, and report background processing with exit code `0` instead of a false launcher error. Real authorization or route errors must still fail.
 - If a launcher or daemon update changes code loaded into a long-running process, use a version/build bump so the launcher cannot reuse stale in-memory code.
 
+## Branch Workflow (dev → main)
+
+- `dev` is the development branch. Every feature, fix, and documentation change lands there first and must pass the full verification suite before it is considered releasable.
+- `main` is the stable branch. It only receives fast-forward merges from `dev` at release time, so every commit on `main` corresponds to a published version.
+- Contributor pull requests target `dev`. Retarget a PR opened against `main` to `dev` and merge it there; never merge contributor work directly into `main`.
+- Preserve contributor attribution: merge contributor PRs with a merge commit, never squash or rebase their commits, and never rewrite the author.
+- Release flow: verify on `dev`, fast-forward `main` from `dev`, push `main`, then tag `v<VERSION>` on `main`. The tag workflow builds artifacts and opens the draft release.
+
 ## Release Version Consistency
 
 - A release version must be identical in the package filename, macOS `Info.plist` (`CFBundleShortVersionString`/`CFBundleVersion`), and the packaged `scripts/daemon.js` `DAEMON_VERSION`. A package named `1.0.10` that runs daemon code reporting `1.0.6` is invalid.

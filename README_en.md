@@ -285,7 +285,8 @@ A separate `SECURITY.md` may provide an expanded threat model; when it is not in
 
 ## Contributing
 
-- Issues are welcome; **code PRs should target the `dev` branch** (`main` only receives fast-forward release merges from `dev` by the maintainer).
+- Branches: **`dev` is the development branch** where every feature, fix, and documentation change lands and is verified; **`main` is the stable branch** that only receives fast-forward merges from `dev` at release time, so every commit on `main` matches a published version.
+- Issues are welcome; **code PRs should use `dev` as the base branch**. A PR opened against `main` is retargeted to `dev` and merged there, using a merge commit so your authorship is preserved.
 - Before submitting, run `node --check scripts/*.js` and `node --test test/*.test.js` locally.
 
 ---

@@ -322,7 +322,8 @@ WorkBuddy / CodeBuddy Electron 窗口右下角的机器人按钮 → 弹出面�
 
 ## 贡献
 
-- 欢迎提交 Issue 反馈问题；**代码 PR 请提交到 `dev` 分支**（`main` 仅接受维护者从 `dev` 快进合并的版本发布）。
+- 分支用途：**`dev` 是开发分支**，所有功能、修复和文档改动先合入 `dev` 并在这里验证；**`main` 是稳定分支**，只接受维护者从 `dev` 快进合并的版本发布，因此 `main` 上的每个提交都对应一个已发布版本。
+- 欢迎提交 Issue 反馈问题；**代码 PR 请把 base 分支选为 `dev`**。指向 `main` 的 PR 会被改指向 `dev` 后合并，合入时使用 merge commit 以保留你的提交署名。
 - 提交 PR 前请先在本地运行 `node --check scripts/*.js` 与 `node --test test/*.test.js`。
 
 ---
