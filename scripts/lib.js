@@ -1443,6 +1443,27 @@ function isAutoCopyTargetExcluded(dataDir, lineageId, uid) {
   return !!(lineage && Array.isArray(lineage.excludedUids) && lineage.excludedUids.includes(String(uid || '').trim()));
 }
 
+// A manual copy is an explicit request to restore a destination that a prior
+// local deletion had excluded. Once the copy succeeds, keeping the exclusion
+// would silently disable all future automatic sync for that lineage/account,
+// so the two sides drift forever. Clear only the destination uid explicitly
+// recreated by the manual copy; other exclusions stay intact.
+function clearAutoCopyTargetExclusion(dataDir, lineageId, uid) {
+  const lid = String(lineageId || '').trim();
+  const target = String(uid || '').trim();
+  if (!lid || !target) return false;
+  const meta = readMeta(dataDir);
+  const config = ensureAutoCopyMeta(meta);
+  const lineage = config.sessions[lid];
+  if (!lineage || !Array.isArray(lineage.excludedUids)) return false;
+  const next = lineage.excludedUids.filter(u => String(u || '').trim() !== target);
+  if (next.length === lineage.excludedUids.length) return false;
+  if (next.length) lineage.excludedUids = next;
+  else delete lineage.excludedUids;
+  writeMeta(dataDir, meta);
+  return true;
+}
+
 // 仅供显式「所有账号」删除及来源关系检查使用；普通删除不展开。
 // 按 lineage 扩展到全部已关联物理副本；无 lineage 的会话映射回自身。
 // 返回 [{ uid, id, lineageId }]；uid 可能为空（脏索引），id 必有值。
@@ -2293,6 +2314,7 @@ module.exports = {
   collectLineageMembersForDelete,
   recordSessionDeletion,
   isAutoCopyTargetExcluded,
+  clearAutoCopyTargetExclusion,
   getAutoCopyMapping,
   getAutoCopyMappings,
   migrateAutoCopyTargetRevisions,
