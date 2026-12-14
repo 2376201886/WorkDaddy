@@ -128,6 +128,7 @@ const {
   collectLineageMembersForDelete,
   recordSessionDeletion,
   isAutoCopyTargetExcluded,
+  clearAutoCopyTargetExclusion,
   getAutoCopyMapping,
   getAutoCopyMappings,
   migrateAutoCopyTargetRevisions: migrateAutoCopyTargetRevisionsFromMeta,
@@ -13104,12 +13105,29 @@ function handleApi(req, res) {
         if (!srcRows.length) return json(res, 404, { ok: false, error: '源会话不存在' });
         let copied = 0, skipped = 0, conflicts = 0;
         let warning = '';
+        const restoredSourceIds = [];
         for (const src of srcRows) {
           const result = await copySessionRecord(src, targetUid);
           if (result.warning) warning = result.warning;
           if (result.status === 'conflict') conflicts++;
           else if (result.status === 'skipped') skipped++;
-          else copied++;
+          else {
+            copied++;
+            if (result.targetId) restoredSourceIds.push({ sourceUid: String(src.user_id || ''), sourceId: String(src.id || '') });
+          }
+        }
+        // A manual copy explicitly recreates a destination that a prior local
+        // deletion excluded. Drop that destination exclusion so future automatic
+        // switches keep this lineage in sync instead of silently drifting.
+        // Only the manually copied source/target pair is touched; unrelated
+        // exclusions (for sessions still deleted) are preserved.
+        for (const item of restoredSourceIds) {
+          try {
+            const lineageId = getAutoCopySession(DATA_DIR, item.sourceUid, item.sourceId)?.lineageId;
+            if (lineageId) clearAutoCopyTargetExclusion(DATA_DIR, lineageId, targetUid);
+          } catch (_) {
+            // Non-fatal: the copy itself succeeded; a later manual copy can retry.
+          }
         }
         for (const sourceUid of new Set(srcRows.map(row => String(row.user_id || '')))) await syncSessionPins(sourceUid, targetUid);
         // [CodeBuddy 会话同步] 同步到当前账号时刷新 IDE workbench：扩展宿主的
